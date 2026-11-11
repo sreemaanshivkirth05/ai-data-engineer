@@ -2781,10 +2781,26 @@
     if (Array.isArray(option)) return option.map(reviveOption);
     if (option && typeof option === 'object') {
       if (option.function) {
-        return new Function('truncateLabel','compactAxis',`return (${option.function});`)(truncateLabel, compactAxis);
+        // Only revive the fixed formatters emitted by VisualizationAgent.
+        // Response data must never be compiled as JavaScript.
+        const formatters = new Map([
+          ['function(value){ return compactAxis(value); }', compactAxis],
+          ...[14, 16, 18].map(size => [
+            `function(value){ return truncateLabel(value, ${size}); }`,
+            value => truncateLabel(value, size)
+          ])
+        ]);
+        return formatters.get(option.function);
       }
       const revived = {};
-      for (const key in option) revived[key] = reviveOption(option[key]);
+      for (const key of Object.keys(option)) {
+        if (['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+        revived[key] = reviveOption(option[key]);
+      }
+      // Dataset labels belong in canvas text, never HTML tooltips.
+      if (revived.tooltip && typeof revived.tooltip === 'object') {
+        revived.tooltip.renderMode = 'richText';
+      }
       return revived;
     }
     return option;
@@ -2796,17 +2812,17 @@
       <div class="confidence-strip">
         <div class="confidence-card">
           <div class="confidence-title">Confidence note</div>
-          <div class="confidence-value">${dq.confidence_level || 'Available'}</div>
-          <div class="confidence-note">${dq.confidence_note || 'This answer combines automated planning, structured analysis, and visual interpretation. Review risks and limitations before high-stakes use.'}</div>
+          <div class="confidence-value">${escapeHtml(dq.confidence_level || 'Available')}</div>
+          <div class="confidence-note">${escapeHtml(dq.confidence_note || 'This answer combines automated planning, structured analysis, and visual interpretation. Review risks and limitations before high-stakes use.')}</div>
         </div>
         <div class="confidence-card">
           <div class="confidence-title">Target coverage</div>
-          <div class="confidence-value">${dq.target_null_pct !== null && dq.target_null_pct !== undefined ? formatValue(100 - Number(dq.target_null_pct), 'coverage percent') : 'N/A'}</div>
+          <div class="confidence-value">${escapeHtml(dq.target_null_pct !== null && dq.target_null_pct !== undefined ? formatValue(100 - Number(dq.target_null_pct), 'coverage percent') : 'N/A')}</div>
           <div class="confidence-note">Approximate usable coverage for the selected target metric.</div>
         </div>
         <div class="confidence-card">
           <div class="confidence-title">Duplicates</div>
-          <div class="confidence-value">${formatValue(dq.duplicate_rows, 'duplicate rows')}</div>
+          <div class="confidence-value">${escapeHtml(formatValue(dq.duplicate_rows, 'duplicate rows'))}</div>
           <div class="confidence-note">Potential duplication that may affect totals and grouped comparisons.</div>
         </div>
       </div>
@@ -2821,15 +2837,15 @@
       <div class="answer-trust-strip">
         <div class="answer-trust-item">
           <div class="answer-trust-label">Intent</div>
-          <div class="answer-trust-value">${formatLabel(data.intent)}</div>
+          <div class="answer-trust-value">${escapeHtml(formatLabel(data.intent))}</div>
         </div>
         <div class="answer-trust-item">
           <div class="answer-trust-label">Target / metric</div>
-          <div class="answer-trust-value">${formatLabel(data.target)}</div>
+          <div class="answer-trust-value">${escapeHtml(formatLabel(data.target))}</div>
         </div>
         <div class="answer-trust-item">
           <div class="answer-trust-label">Aggregation</div>
-          <div class="answer-trust-value">${formatLabel(data.aggregation || 'Not available')}</div>
+          <div class="answer-trust-value">${escapeHtml(formatLabel(data.aggregation || 'Not available'))}</div>
         </div>
         <div class="answer-trust-item">
           <div class="answer-trust-label">Charts generated</div>
@@ -2837,7 +2853,7 @@
         </div>
         <div class="answer-trust-item">
           <div class="answer-trust-label">Planner confidence</div>
-          <div class="answer-trust-value">${reviewConfidence}</div>
+          <div class="answer-trust-value">${escapeHtml(reviewConfidence)}</div>
         </div>
       </div>
     `;
@@ -2853,17 +2869,17 @@
             <p class="card-subtitle">The clearest business readout of the question, followed by the supporting evidence.</p>
           </div>
           <div class="pill-row" style="margin-top:0;">
-            <div class="pill">Intent: ${formatLabel(data.intent)}</div>
-            <div class="pill">Target: ${formatLabel(data.target)}</div>
-            <div class="pill">Question type: ${formatLabel(data.question_category || 'general')}</div>
+            <div class="pill">Intent: ${escapeHtml(formatLabel(data.intent))}</div>
+            <div class="pill">Target: ${escapeHtml(formatLabel(data.target))}</div>
+            <div class="pill">Question type: ${escapeHtml(formatLabel(data.question_category || 'general'))}</div>
           </div>
         </div>
         <div class="question-quote">
           <span class="question-quote-label">Question</span>
-          ${data.question || 'No question returned.'}
+          ${escapeHtml(data.question || 'No question returned.')}
         </div>
-        <div class="executive-answer">${data.direct_answer || 'No direct answer was generated.'}</div>
-        <div class="executive-summary">${data.executive_summary || 'No executive summary was generated.'}</div>
+        <div class="executive-answer">${escapeHtml(data.direct_answer || 'No direct answer was generated.')}</div>
+        <div class="executive-summary">${escapeHtml(data.executive_summary || 'No executive summary was generated.')}</div>
         ${buildTrustStrip(data)}
       </div>
     `;
@@ -2895,37 +2911,37 @@
         <div class="plan-matrix">
           <div class="plan-cell">
             <div class="plan-cell-label">Intent</div>
-            <div class="plan-cell-value">${formatLabel(data.intent)}</div>
+            <div class="plan-cell-value">${escapeHtml(formatLabel(data.intent))}</div>
           </div>
           <div class="plan-cell">
             <div class="plan-cell-label">Target / metric</div>
-            <div class="plan-cell-value">${formatLabel(data.target || ds.target_metric)}</div>
+            <div class="plan-cell-value">${escapeHtml(formatLabel(data.target || ds.target_metric))}</div>
           </div>
           <div class="plan-cell plan-cell-wide">
             <div class="plan-cell-label">Drivers / grouped by</div>
-            <div class="plan-cell-value">${formatList(drivers)}</div>
+            <div class="plan-cell-value">${escapeHtml(formatList(drivers))}</div>
           </div>
           <div class="plan-cell">
             <div class="plan-cell-label">Time column</div>
-            <div class="plan-cell-value">${formatLabel(data.time_column || plan.time_column || 'Not available')}</div>
+            <div class="plan-cell-value">${escapeHtml(formatLabel(data.time_column || plan.time_column || 'Not available'))}</div>
           </div>
           <div class="plan-cell">
             <div class="plan-cell-label">Aggregation</div>
-            <div class="plan-cell-value">${formatLabel(data.aggregation || plan.aggregation || 'Not available')}</div>
+            <div class="plan-cell-value">${escapeHtml(formatLabel(data.aggregation || plan.aggregation || 'Not available'))}</div>
           </div>
           <div class="plan-cell">
             <div class="plan-cell-label">Preferred chart</div>
-            <div class="plan-cell-value">${formatLabel(data.preferred_chart || plan.preferred_chart || 'Not available')}</div>
+            <div class="plan-cell-value">${escapeHtml(formatLabel(data.preferred_chart || plan.preferred_chart || 'Not available'))}</div>
           </div>
           <div class="plan-cell">
             <div class="plan-cell-label">Business goal</div>
-            <div class="plan-cell-value" style="font-size:17px;">${data.question_goal || 'Not available'}</div>
+            <div class="plan-cell-value" style="font-size:17px;">${escapeHtml(data.question_goal || 'Not available')}</div>
           </div>
         </div>
         <div class="trust-row">
-          <div class="trust-badge ${reviewClass}">Planner review: ${formatLabel(reviewDecision)}</div>
-          <div class="trust-badge ${reviewClass}">Confidence: ${reviewConfidence}</div>
-          <div class="trust-badge ${hintClass}">Universal Planner hint: ${formatLabel(hintStatus)}</div>
+          <div class="trust-badge ${reviewClass}">Planner review: ${escapeHtml(formatLabel(reviewDecision))}</div>
+          <div class="trust-badge ${reviewClass}">Confidence: ${escapeHtml(reviewConfidence)}</div>
+          <div class="trust-badge ${hintClass}">Universal Planner hint: ${escapeHtml(formatLabel(hintStatus))}</div>
         </div>
       </div>
     `;
@@ -2947,22 +2963,22 @@
         <div class="summary-grid">
           <div class="summary-card">
             <div class="summary-title">Rows</div>
-            <div class="summary-value">${formatValue(ds.row_count, 'rows')}</div>
+            <div class="summary-value">${escapeHtml(formatValue(ds.row_count, 'rows'))}</div>
             <div class="summary-footnote">Total records available for analysis.</div>
           </div>
           <div class="summary-card">
             <div class="summary-title">Columns</div>
-            <div class="summary-value">${formatValue(ds.column_count, 'columns')}</div>
+            <div class="summary-value">${escapeHtml(formatValue(ds.column_count, 'columns'))}</div>
             <div class="summary-footnote">Total fields detected in the uploaded dataset.</div>
           </div>
           <div class="summary-card">
             <div class="summary-title">Target metric</div>
-            <div class="summary-value">${formatLabel(ds.target_metric)}</div>
+            <div class="summary-value">${escapeHtml(formatLabel(ds.target_metric))}</div>
             <div class="summary-footnote">Primary metric selected by the analyst flow.</div>
           </div>
           <div class="summary-card">
             <div class="summary-title">Analysis type</div>
-            <div class="summary-value">${formatLabel(ds.analysis_type)}</div>
+            <div class="summary-value">${escapeHtml(formatLabel(ds.analysis_type))}</div>
             <div class="summary-footnote">Detected analytical pattern for this question.</div>
           </div>
         </div>
@@ -2971,16 +2987,16 @@
           <div class="summary-card">
             <div class="summary-title">Column profile</div>
             <ul class="mini-list">
-              <li>Numeric columns: ${formatValue(ds.numeric_column_count, 'numeric columns')}</li>
-              <li>Categorical columns: ${formatValue(ds.categorical_column_count, 'categorical columns')}</li>
-              <li>Date/time columns: ${formatValue(ds.datetime_column_count, 'datetime columns')}</li>
-              ${ds.date_range_start && ds.date_range_end ? `<li>Date coverage: ${ds.date_range_start} to ${ds.date_range_end}</li>` : ''}
+              <li>Numeric columns: ${escapeHtml(formatValue(ds.numeric_column_count, 'numeric columns'))}</li>
+              <li>Categorical columns: ${escapeHtml(formatValue(ds.categorical_column_count, 'categorical columns'))}</li>
+              <li>Date/time columns: ${escapeHtml(formatValue(ds.datetime_column_count, 'datetime columns'))}</li>
+              ${ds.date_range_start && ds.date_range_end ? `<li>Date coverage: ${escapeHtml(ds.date_range_start)} to ${escapeHtml(ds.date_range_end)}</li>` : ''}
             </ul>
           </div>
           <div class="summary-card">
             <div class="summary-title">Detected drivers</div>
             ${ds.driver_columns && ds.driver_columns.length
-              ? `<ul class="driver-list">${ds.driver_columns.map(item => `<li>${formatLabel(item)}</li>`).join('')}</ul>`
+              ? `<ul class="driver-list">${ds.driver_columns.map(item => `<li>${escapeHtml(formatLabel(item))}</li>`).join('')}</ul>`
               : `<div class="empty-state">No strong driver columns were identified for this question.</div>`
             }
           </div>
@@ -3004,22 +3020,22 @@
         <div class="plan-grid">
           <div class="plan-card">
             <div class="plan-title">Chosen plan</div>
-            <div class="plan-value">Target: ${formatLabel(data.target)}</div>
+            <div class="plan-value">Target: ${escapeHtml(formatLabel(data.target))}</div>
             <ul class="mini-list">
-              <li>Intent: ${formatLabel(data.intent)}</li>
-              <li>Aggregation: ${formatLabel(data.aggregation || 'N/A')}</li>
-              <li>Preferred chart: ${formatLabel(data.preferred_chart || 'N/A')}</li>
-              <li>Time column: ${formatLabel(data.time_column || 'N/A')}</li>
-              <li>Drivers: ${(data.drivers && data.drivers.length) ? data.drivers.map(formatLabel).join(', ') : 'None'}</li>
+              <li>Intent: ${escapeHtml(formatLabel(data.intent))}</li>
+              <li>Aggregation: ${escapeHtml(formatLabel(data.aggregation || 'N/A'))}</li>
+              <li>Preferred chart: ${escapeHtml(formatLabel(data.preferred_chart || 'N/A'))}</li>
+              <li>Time column: ${escapeHtml(formatLabel(data.time_column || 'N/A'))}</li>
+              <li>Drivers: ${escapeHtml((data.drivers && data.drivers.length) ? data.drivers.map(formatLabel).join(', ') : 'None')}</li>
             </ul>
           </div>
           <div class="plan-card">
             <div class="plan-title">Planner reasoning</div>
             <div class="summary-footnote" style="margin-bottom:12px;">
-              ${reasoning.target_why || 'No planner reasoning was returned for the target selection.'}
+              ${escapeHtml(reasoning.target_why || 'No planner reasoning was returned for the target selection.')}
             </div>
             ${driversWhy.length
-              ? `<ul class="mini-list">${driversWhy.map(item => `<li>${item}</li>`).join('')}</ul>`
+              ? `<ul class="mini-list">${driversWhy.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
               : `<div class="empty-state">No detailed driver reasoning was returned.</div>`
             }
           </div>
@@ -3028,7 +3044,7 @@
           <div style="height:18px;"></div>
           <div class="plan-card" style="background:#fff7ed; border-color:#fed7aa;">
             <div class="plan-title" style="color:#9a3412;">Planner warnings</div>
-            <ul class="warning-list">${warnings.map(item => `<li>${item}</li>`).join('')}</ul>
+            <ul class="warning-list">${warnings.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
           </div>
         ` : ''}
       </div>
@@ -3047,10 +3063,10 @@
         </div>
         <div class="insight-grid">
           ${insights.map(item => `
-            <div class="insight-card insight-${item.type || 'info'}">
-              <div class="insight-label">${item.title || 'Insight'}</div>
-              <div class="insight-value">${item.value || 'N/A'}</div>
-              <div class="insight-detail">${item.detail || ''}</div>
+            <div class="insight-card insight-${escapeHtml(item.type || 'info')}">
+              <div class="insight-label">${escapeHtml(item.title || 'Insight')}</div>
+              <div class="insight-value">${escapeHtml(item.value || 'N/A')}</div>
+              <div class="insight-detail">${escapeHtml(item.detail || '')}</div>
             </div>
           `).join('')}
         </div>
@@ -3083,9 +3099,9 @@
         <div class="kpi-grid">
           ${kpiItems.map(item => `
             <div class="kpi-card">
-              <div class="kpi-title">${item.title}</div>
-              <div class="kpi-value">${formatValue(item.value, item.title)}</div>
-              <div class="kpi-footnote">${item.footnote}</div>
+              <div class="kpi-title">${escapeHtml(item.title)}</div>
+              <div class="kpi-value">${escapeHtml(formatValue(item.value, item.title))}</div>
+              <div class="kpi-footnote">${escapeHtml(item.footnote)}</div>
             </div>
           `).join('')}
         </div>
@@ -3114,7 +3130,7 @@
           <div class="card-title">Summary before the deep dive</div>
           <p class="card-subtitle">A quick readout of the most important conclusions before exploring the full visuals and written interpretation.</p>
         </div>
-        <ul class="takeaway-list">${takeaways.slice(0,4).map(item => `<li>${item}</li>`).join('')}</ul>
+        <ul class="takeaway-list">${takeaways.slice(0,4).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
       </div>
     `;
   }
@@ -3126,12 +3142,12 @@
         <div>
           <div class="cross-workspace-title">Take this result into another workspace</div>
           <div class="cross-workspace-note">
-            Use <strong>${datasetName}</strong> as the shared dataset for architecture planning or continue exploring it here.
+            Use <strong>${escapeHtml(datasetName)}</strong> as the shared dataset for architecture planning or continue exploring it here.
           </div>
         </div>
         <div class="cross-workspace-actions">
-          <button class="cw-btn cw-primary" onclick='setSharedFromResult(${JSON.stringify(data.active_dataset || activeDatasetMeta || null)})'>Set as shared dataset</button>
-          <button class="cw-btn cw-primary" onclick='setSharedAndOpenArchitecture(${JSON.stringify(data.active_dataset || activeDatasetMeta || null)})'>Send to Architecture</button>
+          <button class="cw-btn cw-primary" data-workspace-action="setSharedFromResult" data-dataset="${escapeHtml(JSON.stringify(data.active_dataset || activeDatasetMeta || null))}">Set as shared dataset</button>
+          <button class="cw-btn cw-primary" data-workspace-action="setSharedAndOpenArchitecture" data-dataset="${escapeHtml(JSON.stringify(data.active_dataset || activeDatasetMeta || null))}">Send to Architecture</button>
           <button class="cw-btn cw-secondary" onclick='focusQuestionBox()'>Ask another question</button>
         </div>
       </div>
@@ -3168,16 +3184,16 @@
 
   function renderMainChart(chart, blockId) {
     if (!chart) return '';
-    const role = chart.role ? `<span class="role-tag">${formatLabel(chart.role)}</span>` : '';
+    const role = chart.role ? `<span class="role-tag">${escapeHtml(formatLabel(chart.role))}</span>` : '';
     return `
       <div class="card">
         <div class="card-header">
           <div class="section-badge badge-blue">Main chart</div>
-          <div class="card-title">What the chart shows: ${chart.title || 'Main chart'} ${role}</div>
+          <div class="card-title">What the chart shows: ${escapeHtml(chart.title || 'Main chart')} ${role}</div>
           <p class="card-subtitle">The primary visual evidence behind the direct answer.</p>
         </div>
         <div id="${blockId}-chart-main" class="chart-box-large"></div>
-        <div class="chart-caption">${chart.description || ''}</div>
+        <div class="chart-caption">${escapeHtml(chart.description || '')}</div>
       </div>
     `;
   }
@@ -3195,11 +3211,11 @@
           ${charts.map((chart, idx) => `
             <div class="supporting-chart-card">
               <div class="supporting-chart-title">
-                ${chart.title || 'Chart ' + (idx + 2)}
-                ${chart.role ? `<span class="role-tag">${formatLabel(chart.role)}</span>` : ''}
+                ${escapeHtml(chart.title || 'Chart ' + (idx + 2))}
+                ${chart.role ? `<span class="role-tag">${escapeHtml(formatLabel(chart.role))}</span>` : ''}
               </div>
               <div id="${blockId}-chart-${idx}" class="chart-box"></div>
-              <div class="chart-caption">${chart.description || ''}</div>
+              <div class="chart-caption">${escapeHtml(chart.description || '')}</div>
             </div>
           `).join('')}
         </div>
@@ -3220,35 +3236,35 @@
         <div class="quality-grid">
           <div class="quality-card">
             <div class="quality-title">Overall missingness</div>
-            <div class="quality-value">${formatValue(dq.overall_missing_pct, 'missing percent')}</div>
+            <div class="quality-value">${escapeHtml(formatValue(dq.overall_missing_pct, 'missing percent'))}</div>
             <div class="quality-note">Average missing value rate across the dataset.</div>
           </div>
           <div class="quality-card">
             <div class="quality-title">Duplicate rows</div>
-            <div class="quality-value">${formatValue(dq.duplicate_rows, 'duplicate rows')}</div>
+            <div class="quality-value">${escapeHtml(formatValue(dq.duplicate_rows, 'duplicate rows'))}</div>
             <div class="quality-note">Potential duplication affecting totals and aggregations.</div>
           </div>
           <div class="quality-card">
             <div class="quality-title">Target null rate</div>
-            <div class="quality-value">${dq.target_null_pct !== null && dq.target_null_pct !== undefined ? formatValue(dq.target_null_pct, 'target missing percent') : 'N/A'}</div>
+            <div class="quality-value">${escapeHtml(dq.target_null_pct !== null && dq.target_null_pct !== undefined ? formatValue(dq.target_null_pct, 'target missing percent') : 'N/A')}</div>
             <div class="quality-note">Missingness specifically in the selected target metric.</div>
           </div>
           <div class="quality-card">
             <div class="quality-title">Confidence level</div>
-            <div class="quality-value">${dq.confidence_level || 'N/A'}</div>
-            <div class="quality-note">${dq.confidence_note || 'No confidence note generated.'}</div>
+            <div class="quality-value">${escapeHtml(dq.confidence_level || 'N/A')}</div>
+            <div class="quality-note">${escapeHtml(dq.confidence_note || 'No confidence note generated.')}</div>
           </div>
         </div>
         <div class="info-grid" style="margin-top:18px;">
           <div class="summary-card">
             <div class="summary-title">Date coverage</div>
-            <div class="summary-value" style="font-size:20px;">${dateRange}</div>
+            <div class="summary-value" style="font-size:20px;">${escapeHtml(dateRange)}</div>
             <div class="summary-footnote">Detected date range from the first usable datetime column.</div>
           </div>
           <div class="summary-card">
             <div class="summary-title">High-cardinality columns</div>
             ${dq.high_cardinality_columns && dq.high_cardinality_columns.length
-              ? `<ul class="mini-list">${dq.high_cardinality_columns.map(item => `<li>${formatLabel(item.column)} · ${formatValue(item.unique_values, 'unique values')} unique values</li>`).join('')}</ul>`
+              ? `<ul class="mini-list">${dq.high_cardinality_columns.map(item => `<li>${escapeHtml(formatLabel(item.column))} · ${escapeHtml(formatValue(item.unique_values, 'unique values'))} unique values</li>`).join('')}</ul>`
               : `<div class="empty-state">No major high-cardinality categorical columns were flagged.</div>`
             }
           </div>
@@ -3269,7 +3285,7 @@
             <div class="card-title">Why this matters</div>
             <p class="card-subtitle">The practical business meaning of the result.</p>
           </div>
-          ${impact.length ? `<ul class="info-list">${impact.map(item => `<li>${item}</li>`).join('')}</ul>` : `<div class="empty-state">No business impact notes were generated.</div>`}
+          ${impact.length ? `<ul class="info-list">${impact.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : `<div class="empty-state">No business impact notes were generated.</div>`}
         </div>
         <div class="card interpretation-card">
           <div class="card-header">
@@ -3277,7 +3293,7 @@
             <div class="card-title">Suggested next steps</div>
             <p class="card-subtitle">Suggested next steps based on the current evidence.</p>
           </div>
-          ${actions.length ? `<ul class="info-list">${actions.map(item => `<li>${item}</li>`).join('')}</ul>` : `<div class="empty-state">No recommended actions were generated.</div>`}
+          ${actions.length ? `<ul class="info-list">${actions.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : `<div class="empty-state">No recommended actions were generated.</div>`}
         </div>
         <div class="card risks-card interpretation-card">
           <div class="card-header">
@@ -3285,7 +3301,7 @@
             <div class="card-title">Risks to keep in mind</div>
             <p class="card-subtitle">Important caveats that help keep the analysis realistic and decision-safe.</p>
           </div>
-          ${risks.length ? `<ul class="info-list">${risks.map(item => `<li>${item}</li>`).join('')}</ul>` : `<div class="empty-state">No risks or limitations were generated.</div>`}
+          ${risks.length ? `<ul class="info-list">${risks.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : `<div class="empty-state">No risks or limitations were generated.</div>`}
         </div>
       </div>
     `;
@@ -3301,9 +3317,9 @@
     }
     return `
       <div class="text-panel">
-        <div class="text-headline">${narrative.title || 'Analyst Narrative'}</div>
-        <div class="text-summary">${narrative.summary || ''}</div>
-        ${(narrative.paragraphs || []).map(p => `<div class="text-paragraph">${p}</div>`).join('')}
+        <div class="text-headline">${escapeHtml(narrative.title || 'Analyst Narrative')}</div>
+        <div class="text-summary">${escapeHtml(narrative.summary || '')}</div>
+        ${(narrative.paragraphs || []).map(p => `<div class="text-paragraph">${escapeHtml(p)}</div>`).join('')}
       </div>
     `;
   }
@@ -3314,10 +3330,10 @@
     }
     return `
       <div class="text-panel">
-        <div class="text-headline">${story.title || 'Data Story'}</div>
-        <div class="text-summary">${story.headline || ''}</div>
-        ${story.key_points?.length ? `<ul class="story-points">${story.key_points.map(item => `<li>${item}</li>`).join('')}</ul>` : ''}
-        ${story.business_view?.length ? story.business_view.map(p => `<div class="text-paragraph">${p}</div>`).join('') : ''}
+        <div class="text-headline">${escapeHtml(story.title || 'Data Story')}</div>
+        <div class="text-summary">${escapeHtml(story.headline || '')}</div>
+        ${story.key_points?.length ? `<ul class="story-points">${story.key_points.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''}
+        ${story.business_view?.length ? story.business_view.map(p => `<div class="text-paragraph">${escapeHtml(p)}</div>`).join('') : ''}
       </div>
     `;
   }
@@ -3382,7 +3398,7 @@
             <div class="diag-card">
               <div class="diag-title">Review confidence</div>
               <div class="diag-value ${confidenceClass}">${confidenceValue !== null ? confidenceValue.toFixed(1) + '%' : 'N/A'}</div>
-              <div class="diag-note">${review.review_summary || review.summary || 'No reviewer summary available.'}</div>
+              <div class="diag-note">${escapeHtml(review.review_summary || review.summary || 'No reviewer summary available.')}</div>
             </div>
             <div class="diag-card">
               <div class="diag-title">Answer aligned</div>
@@ -3396,7 +3412,7 @@
             </div>
             <div class="diag-card">
               <div class="diag-title">Pipeline duration</div>
-              <div class="diag-value">${trace.total_duration_ms !== undefined ? formatDurationMs(trace.total_duration_ms) : 'N/A'}</div>
+              <div class="diag-value">${escapeHtml(trace.total_duration_ms !== undefined ? formatDurationMs(trace.total_duration_ms) : 'N/A')}</div>
               <div class="diag-note">Approximate total runtime recorded for this analysis pipeline.</div>
             </div>
           </div>
@@ -3417,22 +3433,22 @@
             <div class="tech-panel">
               <div class="plan-title">Reviewer details</div>
               <table class="kv-table">
-                <tr><td>Decision</td><td>${formatLabel(getPlannerReviewDecision(review))}</td></tr>
-                <tr><td>Confidence</td><td>${getPlannerReviewConfidence(review)}</td></tr>
-                <tr><td>Recommended fix</td><td>${review.recommended_fix || 'None'}</td></tr>
-                <tr><td>Review issues</td><td>${reviewIssues.length ? reviewIssues.join('<br>') : 'None'}</td></tr>
-                <tr><td>Planner warnings</td><td>${plannerWarnings.length ? plannerWarnings.join('<br>') : 'None'}</td></tr>
+                <tr><td>Decision</td><td>${escapeHtml(formatLabel(getPlannerReviewDecision(review)))}</td></tr>
+                <tr><td>Confidence</td><td>${escapeHtml(getPlannerReviewConfidence(review))}</td></tr>
+                <tr><td>Recommended fix</td><td>${escapeHtml(review.recommended_fix || 'None')}</td></tr>
+                <tr><td>Review issues</td><td>${reviewIssues.length ? reviewIssues.map(escapeHtml).join('<br>') : 'None'}</td></tr>
+                <tr><td>Planner warnings</td><td>${plannerWarnings.length ? plannerWarnings.map(escapeHtml).join('<br>') : 'None'}</td></tr>
               </table>
             </div>
 
             <div class="tech-panel">
               <div class="plan-title">Dataset + loader metadata</div>
               <table class="kv-table">
-                <tr><td>Active dataset</td><td>${activeDataset.name || 'N/A'}</td></tr>
-                <tr><td>Dataset source</td><td>${activeDataset.source || 'N/A'}</td></tr>
-                <tr><td>Dataset size</td><td>${activeDataset.size_kb !== undefined && activeDataset.size_kb !== null ? activeDataset.size_kb + ' KB' : 'N/A'}</td></tr>
-                <tr><td>Loader format</td><td>${loader.format || 'N/A'}</td></tr>
-                <tr><td>Loader warnings</td><td>${Array.isArray(loader.warnings) && loader.warnings.length ? loader.warnings.join('<br>') : 'None'}</td></tr>
+                <tr><td>Active dataset</td><td>${escapeHtml(activeDataset.name || 'N/A')}</td></tr>
+                <tr><td>Dataset source</td><td>${escapeHtml(activeDataset.source || 'N/A')}</td></tr>
+                <tr><td>Dataset size</td><td>${escapeHtml(activeDataset.size_kb !== undefined && activeDataset.size_kb !== null ? activeDataset.size_kb + ' KB' : 'N/A')}</td></tr>
+                <tr><td>Loader format</td><td>${escapeHtml(loader.format || 'N/A')}</td></tr>
+                <tr><td>Loader warnings</td><td>${Array.isArray(loader.warnings) && loader.warnings.length ? loader.warnings.map(escapeHtml).join('<br>') : 'None'}</td></tr>
               </table>
             </div>
           </div>
@@ -3459,8 +3475,8 @@
             <table class="kv-table">
               ${loader.metadata ? Object.entries(loader.metadata).map(([k, v]) => `
                 <tr>
-                  <td>${formatLabel(k)}</td>
-                  <td>${Array.isArray(v) ? v.join(', ') : String(v)}</td>
+                  <td>${escapeHtml(formatLabel(k))}</td>
+                  <td>${escapeHtml(Array.isArray(v) ? v.join(', ') : String(v))}</td>
                 </tr>
               `).join('') : '<tr><td colspan="2">No loader metadata available.</td></tr>'}
             </table>
@@ -3471,11 +3487,11 @@
             ${traceSteps.length ? traceSteps.map(step => `
               <div class="trace-row">
                 <div>
-                  <div class="trace-name">${formatLabel(step.name)}</div>
-                  <div class="diag-note">${step.details ? Object.entries(step.details).slice(0, 3).map(([k, v]) => `${formatLabel(k)}: ${Array.isArray(v) ? v.join(', ') : v}`).join(' · ') : ''}</div>
+                  <div class="trace-name">${escapeHtml(formatLabel(step.name))}</div>
+                  <div class="diag-note">${step.details ? Object.entries(step.details).slice(0, 3).map(([k, v]) => `${escapeHtml(formatLabel(k))}: ${escapeHtml(Array.isArray(v) ? v.join(', ') : v)}`).join(' · ') : ''}</div>
                 </div>
-                <div class="trace-status ${step.status === 'success' ? 'status-good' : step.status === 'running' ? 'status-warn' : 'status-bad'}">${formatLabel(step.status || 'unknown')}</div>
-                <div class="trace-time">${step.duration_ms !== undefined && step.duration_ms !== null ? formatDurationMs(step.duration_ms) : 'N/A'}</div>
+                <div class="trace-status ${step.status === 'success' ? 'status-good' : step.status === 'running' ? 'status-warn' : 'status-bad'}">${escapeHtml(formatLabel(step.status || 'unknown'))}</div>
+                <div class="trace-time">${escapeHtml(step.duration_ms !== undefined && step.duration_ms !== null ? formatDurationMs(step.duration_ms) : 'N/A')}</div>
               </div>
             `).join('') : '<div class="empty-state">No trace steps were returned.</div>'}
           </div>
@@ -3506,7 +3522,7 @@
           <div class="followup-grid" style="margin-bottom:16px;">
             ${questions.map(q => `
               <button type="button" class="followup-card" style="cursor:pointer; text-align:left;"
-                onclick='runFollowUp(${JSON.stringify(q)})'>${q}</button>
+                data-followup="${escapeHtml(q)}">${escapeHtml(q)}</button>
             `).join('')}
           </div>
         ` : ''}
@@ -3590,6 +3606,19 @@
       inserted.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
+
+  // Keep response strings out of JavaScript handler attributes.
+  window.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-followup], button[data-workspace-action]');
+    if (!button) return;
+    if (button.hasAttribute('data-followup')) {
+      runFollowUp(button.dataset.followup);
+      return;
+    }
+    const meta = JSON.parse(button.dataset.dataset);
+    if (button.dataset.workspaceAction === 'setSharedFromResult') setSharedFromResult(meta);
+    if (button.dataset.workspaceAction === 'setSharedAndOpenArchitecture') setSharedAndOpenArchitecture(meta);
+  });
 
   window.addEventListener('resize', resizeAllCharts);
   window.addEventListener('load', initPreloadedDatasetPill);

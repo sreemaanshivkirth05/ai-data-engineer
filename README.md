@@ -49,18 +49,25 @@ The shared data loader supports CSV, TSV, XLSX, JSON, JSONL/NDJSON and Parquet; 
 
 ## Validation
 
+The security regressions require Node.js 22 (or newer) to execute the actual page JavaScript. Install test dependencies and run the offline suite:
+
 ```bash
+pip install -r tests/requirements.txt
 python -m compileall -q app.py agents engineer_runtime analyst_runtime architect_runtime
-python -m unittest discover -s tests -p 'test_*.py'
+python tests/run_offline.py
 ```
 
-GitHub Actions runs these checks for the upgrade branch and pull requests. The integration suite exercises UI rendering, secure download routing, parser behavior and no-key deterministic cleaning.
+GitHub Actions runs these checks for the upgrade branch and pull requests. The offline runner sets deterministic planning, removes provider keys and blocks outbound socket connections. The integration suite exercises UI rendering, secure download routing, parser behavior and no-key deterministic cleaning. Security tests use synthetic files in temporary directories and cover script injection, formatter evaluation, public output denial, session separation, caching and interrupted state writes.
+
+For an additional offline browser regression, with Playwright and Chromium installed, run `node tests/browser/analysis_security.cjs`. Set `CHROMIUM_PATH` if using a system Chromium. This checks real DOM insertion, chart mounting (with a chart-library stub), and follow-up/workspace buttons without starting the app or contacting a provider.
 
 ## Safe handling
 
 - Source values are not silently overwritten when cleaning steps are deferred.
 - Identifier-like fields are protected from automatic modification.
-- Public static output serving is restricted to visualization assets; raw cleaned files use a session-scoped download endpoint.
+- Generated output files are not publicly served, including HTML/SVG charts and legacy diagrams. The active analysis workspace renders chart JSON returned to the requesting session; reports and cleaned files use session-scoped download endpoints.
+- Analysis result text is HTML-escaped. Chart formatters use a fixed allowlist instead of evaluating response code, and chart tooltips use canvas rich text.
+- Session-dependent responses use `Cache-Control: no-store`; session state files are replaced atomically with private file permissions.
 - Production mode requires `SESSION_SECRET_KEY`; enable HTTPS in deployment.
 - Raw samples may contain sensitive information. Use synthetic or suitably sanitized datasets for public demonstrations.
 

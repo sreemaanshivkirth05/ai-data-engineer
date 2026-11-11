@@ -3,6 +3,7 @@ import json
 import uuid
 import shutil
 import secrets
+import tempfile
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -37,22 +38,20 @@ os.makedirs("outputs", exist_ok=True)
 os.makedirs("datasets", exist_ok=True)
 os.makedirs(os.getenv("PRIVATE_SESSION_DIR", "private/session_state"), exist_ok=True)
 
-class RestrictedOutputsStaticFiles(StaticFiles):
-    async def get_response(self, path, scope):
-        # Expose only visualizations, never raw datasets, Markdown reports or state.
-        resource = str(path).replace(chr(92), "/").lstrip("/")
-        chart = resource.startswith(("analyst/charts/", "architect/charts/"))
-        diagram = resource == "architect/architecture_diagram.png"
-        visual_extension = os.path.splitext(resource)[1].lower() in {
-            ".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif", ".html"
-        }
-        if not ((chart and visual_extension) or diagram):
-            return PlainTextResponse("Not found", status_code=404)
-        return await super().get_response(path, scope)
-
-
-app.mount("/outputs", RestrictedOutputsStaticFiles(directory="outputs"), name="outputs")
+# Generated files have no public static route. Analysis charts are returned as
+# JSON to the requesting session and rendered in-page; reports and cleaned data
+# use the session-scoped download endpoints below. File suffixes prove neither
+# ownership nor safe content (HTML/SVG can contain raw data and active code).
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.middleware("http")
+async def prevent_session_response_caching(request: Request, call_next):
+    response = await call_next(request)
+    if not request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 # ======================================================
 # CONSTANTS
@@ -137,8 +136,20 @@ def save_session_state(request: Request, state: Dict[str, Any]) -> None:
     session_id = ensure_session_id(request)
     path = session_state_path(session_id)
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    # Write privately, then replace atomically: a failed/interrupted write must
+    # not truncate the session's last good ownership and report state.
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=SESSION_STATE_DIR,
+            prefix=".session-", suffix=".tmp", delete=False,
+        ) as f:
+            temporary_path = f.name
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.remove(temporary_path)
 
 
 def get_current_shared_dataset(request: Request) -> Optional[Dict[str, Any]]:
