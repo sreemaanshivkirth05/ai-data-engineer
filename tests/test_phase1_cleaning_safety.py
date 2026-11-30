@@ -55,6 +55,15 @@ class StrictIngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected 2"):
             load_dataset(path)
 
+    def test_headers_differing_only_by_case_are_rejected(self):
+        path = self.write("case.csv", "Status,status\nNEW,closed\n")
+        with self.assertRaisesRegex(ValueError, "Duplicate column labels"):
+            load_dataset(path)
+
+    def test_nonfinite_source_tokens_remain_literal_text(self):
+        path = self.write("nonfinite.csv", "value\ninf\n10\n")
+        self.assertEqual(load_dataset(path).dataframe.loc[0, "value"], "inf")
+
     def test_multi_sheet_workbook_is_not_guessed(self):
         path = str(self.root / "multiple.xlsx")
         with pd.ExcelWriter(path) as writer:
