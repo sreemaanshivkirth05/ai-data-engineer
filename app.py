@@ -969,6 +969,15 @@ async def session_debug(request: Request):
 # REACT DATA STUDIO (READ-ONLY OVERVIEW)
 # ======================================================
 
+
+@app.post("/api/studio/clear-dataset")
+async def studio_clear_dataset(request: Request):
+    """Clear only the current session's shared-dataset selection."""
+    ensure_session_id(request)
+    clear_current_shared_dataset(request)
+    return JSONResponse({"status": "cleared"}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/studio/overview")
 async def studio_overview(request: Request):
     """Return session-scoped facts, never invented KPIs or raw dataset rows."""
