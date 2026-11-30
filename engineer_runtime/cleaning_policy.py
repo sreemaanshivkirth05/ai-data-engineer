@@ -1,56 +1,146 @@
-"""Conservative, deterministic guardrails for proposed data-cleaning operations.
+"""Fail-closed rules for automatic dataframe mutations.
 
-The LLM may propose actions, but it cannot override these safety checks.
+A model can propose operations, but cannot relax these deterministic checks.
+Phase 1 permits ONLY an exact, demonstrably safe numeric conversion. The rest
+require explicit review; approval execution is a separate future phase.
 """
+from decimal import Decimal, InvalidOperation
+import math
 import re
+
 import pandas as pd
 
-PROTECTED_TOKENS = {"id", "uuid", "guid", "key", "zip", "zipcode", "postal", "postcode", "ssn", "iban", "account", "sku", "code", "phone", "passport", "vin"}
-RISKY_ACTIONS = {"remove_duplicates", "clip_outliers"}
-SUPPORTED_ACTIONS = {"replace_invalid_values", "fill_missing", "cast_type", "standardize_text", "standardize_date", *RISKY_ACTIONS}
+
+PROTECTED_TOKENS = {
+    "id", "uuid", "guid", "key", "zip", "zipcode", "postal", "postcode",
+    "ssn", "iban", "account", "sku", "code", "phone", "passport", "vin",
+    "serial", "tracking", "reference", "ref", "email", "e-mail", "barcode",
+}
+PROTECTED_PHRASES = {
+    ("invoice", "number"), ("order", "number"), ("customer", "number"),
+    ("transaction", "number"), ("row", "number"), ("part", "number"),
+    ("first", "name"), ("last", "name"), ("full", "name"),
+}
+SUPPORTED_ACTIONS = {
+    "replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
+    "standardize_date", "remove_duplicates", "clip_outliers",
+}
+# Canonical decimal: no whitespace, thousand separators, exponent, leading
+# zeros, or trailing decimal zeros. Those formats may carry business meaning.
+_CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
+
+
+def _name_tokens(column):
+    name = str(column).strip()
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return tuple(filter(None, re.split(r"[^a-z0-9]+", name.lower())))
 
 
 def is_identifier(column, series=None):
-    tokens = set(filter(None, re.split(r"[^a-z0-9]+", str(column).lower())))
-    if tokens & PROTECTED_TOKENS or str(column).lower().endswith("_id"):
+    """Recognize explicit field names without substring false positives."""
+    tokens = _name_tokens(column)
+    token_set = set(tokens)
+    if token_set & PROTECTED_TOKENS:
         return True
-    if series is not None and (pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series)):
-        return False
+    if any(all(term in token_set for term in phrase) for phrase in PROTECTED_PHRASES):
+        return True
+    # Identifier semantics must be based on a declared column name/contract:
+    # a high uniqueness ratio alone is not reliable evidence.
     return False
 
 
+def _safe_numeric_cast(series):
+    """Prove that each value survives conversion without semantic loss.
+
+    Return (allowed, reason). String decimals are accepted only when
+    canonical and exactly representable in the resulting numeric type.
+    This intentionally defers decimal fractions such as 0.1 and ambiguous
+    numeric-looking strings such as 0012, 10.50, 1e3, and +10.
+    """
+    if pd.api.types.is_bool_dtype(series):
+        return False, "Boolean fields cannot be automatically cast to numeric"
+    if pd.api.types.is_numeric_dtype(series):
+        return False, "Column is already numeric; casting is unnecessary"
+
+    non_null = series.dropna()
+    if non_null.empty:
+        return False, "All-missing columns have no evidence for a numeric cast"
+    try:
+        for value in non_null:
+            if not isinstance(value, str) or not _CANONICAL_DECIMAL.fullmatch(value):
+                return False, "Noncanonical numeric text requires review (format/leading zeros/precision)"
+            if value.startswith("-0") and value != "-0":
+                # Reject negative zero representations, e.g. -0.5 is valid.
+                if value.startswith("-0.") and Decimal(value) != 0:
+                    pass
+                else:
+                    return False, "Signed zero needs review"
+        converted = pd.to_numeric(series, errors="raise")
+    except (ValueError, TypeError, OverflowError, InvalidOperation):
+        return False, "Numeric conversion failed or exceeded a supported range"
+    if not converted.notna().equals(series.notna()):
+        return False, "Numeric conversion changes which values are missing"
+
+    for source, output in zip(series, converted):
+        if pd.isna(source):
+            continue
+        decimal = Decimal(source)
+        if len(decimal.as_tuple().digits) > 15:
+            return False, "Large numeric values require explicit precision approval"
+        if isinstance(output, (float,)):
+            if not math.isfinite(output):
+                return False, "Non-finite conversion result"
+            converted_decimal = Decimal.from_float(output)
+        elif isinstance(output, (int,)):
+            converted_decimal = Decimal(int(output))
+        else:
+            # Handle NumPy scalar types without letting unknown objects pass.
+            if pd.api.types.is_integer_dtype(converted.dtype):
+                converted_decimal = Decimal(int(output))
+            elif pd.api.types.is_float_dtype(converted.dtype):
+                finite = float(output)
+                if not math.isfinite(finite):
+                    return False, "Non-finite conversion result"
+                converted_decimal = Decimal.from_float(finite)
+            else:
+                return False, "Numeric target dtype could not be verified"
+        if decimal != converted_decimal:
+            return False, "Numeric conversion would change exact decimal precision"
+    return True, "Exact, canonical numeric conversion verified"
+
+
 def assess_step(df, step):
-    """Return (allowed, reason). Defaults to no destructive changes."""
-    action, col = step.get("action"), step.get("column")
-    params = step.get("parameters") or {}
+    """Default-deny operation authorization. Returns (allowed, reason)."""
+    if not isinstance(step, dict):
+        return False, "Invalid cleaning step"
+    action, column = step.get("action"), step.get("column")
     if action not in SUPPORTED_ACTIONS:
         return False, "Unknown cleaning action"
     if action == "remove_duplicates":
-        return False, "Row deletion requires explicit review of business keys and event semantics"
-    if col not in df.columns:
+        return False, "Row deletion requires review of business keys and event semantics"
+    if column not in df.columns:
         return False, "Column not found"
-    series = df[col]
-    if is_identifier(col, series):
-        return False, "Identifier/code field protected from automatic changes"
+    if list(df.columns).count(column) != 1:
+        return False, "Duplicate column labels must be resolved first"
+    series = df[column]
+    if is_identifier(column, series):
+        return False, "Identifier or protected field cannot be automatically changed"
     if action == "clip_outliers":
-        return False, "Outlier clipping requires domain-approved limits"
+        return False, "Outlier clipping requires domain-approved bounds"
     if action == "fill_missing":
-        return False, "Imputation requires explicit business approval and a documented strategy"
+        return False, "Missing-value imputation requires a documented business contract"
     if action == "replace_invalid_values":
-        return False, "Placeholder values may be legitimate categories; review before replacing"
+        return False, "Placeholder tokens may be legitimate business values"
     if action == "standardize_text":
-        return False, "Text normalization can change names, codes, and categories; review before applying"
+        return False, "Text normalization requires a verified category mapping"
     if action == "standardize_date":
-        return False, "Date normalization requires an explicit source format and timezone policy"
+        return False, "Date normalization requires an explicit format and timezone policy"
     if action == "cast_type":
-        target = str(params.get("target_type", "")).lower()
-        if target == "number":
-            if pd.api.types.is_bool_dtype(series):
-                return False, "Boolean data cannot be cast to numeric automatically"
-            converted = pd.to_numeric(series, errors="coerce")
-            lost = series.notna() & converted.isna()
-            if lost.any():
-                return False, f"Numeric conversion would lose {int(lost.sum())} values"
-            return True, "Lossless numeric conversion"
-        return False, "Datetime/string casting requires explicit review"
+        params = step.get("parameters") or {}
+        if not isinstance(params, dict):
+            return False, "Invalid conversion parameters"
+        if str(params.get("target_type", "")).strip().lower() == "number":
+            return _safe_numeric_cast(series)
+        return False, "Only exact numeric casts can run automatically"
     return False, "Action requires review"
