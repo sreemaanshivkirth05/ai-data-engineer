@@ -70,3 +70,7 @@
 .cleaner-confirm input{margin:3px 0 0;flex-shrink:0;accent-color:var(--primary)}
 .cleaner-review-form button:focus-visible{outline:2px solid var(--primary-2);outline-offset:3px}
 @media(max-width:680px){.cleaner-review-card{padding:12px}.cleaner-review-form button{width:100%;white-space:normal}}
+
+/* Optional rule contracts use the same compact controls as the upload form. */
+.cleaner-form input[type=text],.cleaner-form select{display:block;width:100%;max-width:420px;padding:10px 12px;margin:7px 0 14px;border:1px solid var(--border);border-radius:7px;background:var(--studio-field);color:var(--text);font-size:12px}
+.cleaner-form input[type=text]:focus-visible,.cleaner-form select:focus-visible{outline:2px solid var(--primary-2);outline-offset:2px}
