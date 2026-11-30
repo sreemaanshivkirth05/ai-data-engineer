@@ -607,9 +607,9 @@
 
         <div class="mini-card" style="margin-top:16px;">
           <div class="label">Pipeline output</div>
-          <div class="value">Cleaned dataset + quality report</div>
+          <div class="value">Validated export + execution report</div>
           <div class="muted" style="font-size:13px; line-height:1.7;">
-            The result includes profiling, detected issues, cleaning steps, execution log, validation checks, previews, and next actions.
+            The result separates file integrity, applied changes and recommendations requiring review. A validated export is not proof that business data is correct.
           </div>
         </div>
       </div>
@@ -631,52 +631,62 @@
 
   {% if result.status == "success" %}
 
+    {% set execution = result.cleaning_summary %}
     <div class="download-banner">
       <div class="download-banner-left">
-        <h2>✅ Cleaned dataset ready</h2>
-        <p>
-          {{ result.rows_after_cleaning | default("") }} rows · {{ result.dataset_profile.column_count | default("") }} columns ·
-          The cleaned file is ready for analysis and can also be downloaded directly.
-        </p>
+        {% if execution.changes_applied %}
+          <h2>Validated output — safe conversions applied</h2>
+          <p>{{ result.rows_after_cleaning }} rows · {{ result.dataset_profile.column_count }} columns.
+            {% if execution.review_required_steps %}
+              Some recommendations remain pending review; this dataset is not fully cleaned.
+            {% else %}
+              Only verified automatic transformations were executed.
+            {% endif %}
+          </p>
+        {% else %}
+          <h2>Validated output — no changes applied</h2>
+          <p>{{ result.rows_after_cleaning }} rows · {{ result.dataset_profile.column_count }} columns.
+            The saved output retains the loaded dataset's values.
+            {% if execution.review_required_steps %}
+              {{ execution.review_required_steps }} suggested transformations require review and were not executed.
+            {% endif %}
+          </p>
+        {% endif %}
       </div>
       <div class="download-actions">
         <form action="/use-cleaned-for-analysis" method="post" style="margin:0;">
           <input type="hidden" name="cleaned_file_path" value="{{ result.cleaned_file_path }}">
-          <button type="submit" class="analyze-btn">📊 Analyze Cleaned Dataset</button>
+          <button type="submit" class="analyze-btn">Analyze validated output</button>
         </form>
-        <a href="/download-cleaned-dataset" class="download-btn">⬇ Download Cleaned Dataset</a>
+        <a href="/download-cleaned-dataset" class="download-btn">Download validated output</a>
       </div>
     </div>
 
     {% set missing_after = result.cleaned_profile.overall_missing_pct | default(0) | float %}
     {% set dups_after = result.cleaned_profile.duplicate_rows | default(0) | int %}
-    {% if missing_after < 2 and dups_after == 0 %}
-      {% set health_class = "health-high" %}
-      {% set health_score = "High" %}
-      {% set health_note = "The cleaned dataset has low missingness and no duplicates. It is ready for downstream analysis." %}
-    {% elif missing_after < 10 %}
-      {% set health_class = "health-medium" %}
-      {% set health_score = "Medium" %}
-      {% set health_note = "The cleaned dataset has some residual missingness. Review whether the remaining nulls need further treatment before analysis." %}
-    {% else %}
-      {% set health_class = "health-low" %}
-      {% set health_score = "Low" %}
-      {% set health_note = "Significant missingness remains after cleaning. Review the column profile and consider stronger remediation before analysis." %}
-    {% endif %}
-
-    <div class="health-banner">
-      <div class="health-circle {{ health_class }}">
-        <div class="health-circle-score">{{ health_score }}</div>
-        <div class="health-circle-label">Quality</div>
+    <div class="health-banner" aria-label="Execution status and integrity validation">
+      <div class="health-circle health-medium">
+        <div class="health-circle-score">{{ execution.applied_steps }}</div>
+        <div class="health-circle-label">Steps run</div>
       </div>
       <div class="health-copy">
-        <h3>Cleaning quality: {{ health_score }}</h3>
-        <p>{{ health_note }}</p>
+        <h3>File integrity validated · Business quality not rated</h3>
+        <p>
+          {{ execution.applied_steps }} rule(s) executed, {{ execution.review_required_steps }} deferred,
+          {{ execution.failed_steps }} failed.
+          {% if not execution.changes_applied %}
+            No data changes were applied.
+          {% else %}
+            Changed columns: {{ execution.changed_columns | join(", ") }}.
+          {% endif %}
+          Validation confirms preservation constraints, not business correctness.
+        </p>
       </div>
       <div class="helper-pills">
-        <span class="pill pill-green">Validation complete</span>
-        <span class="pill pill-blue">{{ result.cleaning_validation.applied_steps | default(0) }} steps applied</span>
-        <span class="pill pill-amber">{{ result.cleaning_plan.issues | length | default("0") }} issues detected</span>
+        <span class="pill pill-green">Integrity checks passed</span>
+        <span class="pill pill-blue">{{ execution.applied_steps }} applied</span>
+        <span class="pill pill-amber">{{ execution.review_required_steps }} require review</span>
+        <span class="pill pill-amber">Business quality: unassessed</span>
       </div>
     </div>
 
@@ -728,7 +738,7 @@
       </div>
 
       <div class="comparison-card">
-        <div class="comparison-label">Duplicates removed</div>
+        <div class="comparison-label">Rows removed (currently disabled)</div>
         <div class="comparison-row">
           <div class="comparison-box" style="grid-column:1 / span 3;">
             <div class="mini">Result</div>
@@ -768,7 +778,7 @@
         <div class="section-badge badge-purple">Dataset intelligence</div>
         <div class="card-title">What the profiler discovered before cleaning</div>
         <p class="card-subtitle">
-          This section summarizes the structure, data types, candidate metrics, and column-level health of the uploaded dataset.
+          This section shows inferred field roles and observed characteristics from the uploaded dataset. Inferences are advisory, not confirmed business contracts.
         </p>
       </div>
 
@@ -860,12 +870,21 @@
                 {% if col.semantic_type == "metric" or col.semantic_type == "numeric" %}
                   <span class="col-type-badge badge-numeric">🔢 Numeric</span>
                 {% elif col.semantic_type == "datetime" %}
-                  <span class="col-type-badge badge-datetime">📅 Date</span>
+                  <span class="col-type-badge badge-datetime">Date</span>
+                {% elif col.semantic_type == "datetime_candidate" %}
+                  <span class="col-type-badge badge-datetime">Date? Review</span>
                 {% elif col.semantic_type == "id" %}
-                  <span class="col-type-badge badge-id">🔑 ID</span>
+                  <span class="col-type-badge badge-id">Protected</span>
+                {% elif col.semantic_type == "unknown" %}
+                  <span class="col-type-badge badge-text">Unknown</span>
+                {% elif col.semantic_type == "boolean" %}
+                  <span class="col-type-badge badge-text">Boolean</span>
                 {% else %}
-                  <span class="col-type-badge badge-text">🏷 Text</span>
+                  <span class="col-type-badge badge-text">Text / category</span>
                 {% endif %}
+                <div style="font-size:11px;color:var(--muted);margin-top:3px;">
+                  {{ col.semantic_confidence | default("low") }} confidence · {{ col.semantic_evidence | default("Needs confirmation") }}
+                </div>
               </td>
               <td>{{ col.non_null_pct | round(1) }}%</td>
               <td>
@@ -895,6 +914,39 @@
             "The cleaning output did not include column profile details. This usually means profiling was partial or unavailable.",
             "warning"
         ) }}
+      {% endif %}
+    </div>
+
+    <div class="card" id="source-quality-diagnostics">
+      <div class="card-header">
+        <div class="section-badge badge-amber">Read-only diagnostics</div>
+        <div class="card-title">Source quality findings</div>
+        <p class="card-subtitle">Observed issues from the source dataset. These findings are separate from AI recommendations and were not automatically corrected.</p>
+      </div>
+      {% set observed = namespace(count=0) %}
+      {% for col in result.quality_diagnostics.columns %}
+        {% set observed.count = observed.count + col.issues | length %}
+      {% endfor %}
+      {% if observed.count %}
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Column</th><th>Detected issue</th><th>Affected values</th><th>Interpretation</th></tr></thead>
+            <tbody>
+              {% for col in result.quality_diagnostics.columns %}
+                {% for issue in col.issues %}
+                  <tr>
+                    <td>{{ col.column }}</td>
+                    <td>{{ issue.type | replace("_", " ") }}</td>
+                    <td>{{ issue.count }}</td>
+                    <td>{{ col.semantic_evidence | default("Review source values against business rules") }}</td>
+                  </tr>
+                {% endfor %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p style="color:var(--muted);font-size:13px;">No issues matched the implemented diagnostic checks. This is not a guarantee of clean or accurate business data.</p>
       {% endif %}
     </div>
 
@@ -930,7 +982,7 @@
         {% else %}
           {{ status_alert(
               "No issues detected",
-              "The profiling step did not surface any explicit cleaning issues. The dataset may already be in relatively good condition.",
+              "The planner did not suggest issues; this does not establish that the data is accurate or complete.",
               "success"
           ) }}
         {% endif %}
@@ -941,13 +993,13 @@
           <div class="section-icon si-blue">✅</div>
           <div class="section-header-text">
             <h2>Validation checks</h2>
-            <p>Rules verified against the cleaned dataset to confirm quality.</p>
+            <p>Planner-suggested checks below are NOT executed validation results. The enforced integrity validation is summarized above.</p>
           </div>
         </div>
         {% if result.cleaning_plan.validation_checks %}
           <ul>
             {% for check in result.cleaning_plan.validation_checks %}
-              <li><span style="color:#16a34a;font-weight:800;margin-right:6px;">✓</span>{{ check }}</li>
+              <li><span style="color:var(--muted);font-weight:800;margin-right:6px;">•</span>{{ check }}</li>
             {% endfor %}
           </ul>
         {% else %}
@@ -978,7 +1030,7 @@
             <div class="card-header">
               <div class="section-badge badge-amber">Cleaning plan</div>
               <div class="card-title">Cleaning steps</div>
-              <p class="card-subtitle">The exact deterministic operations applied to the dataset in sequence.</p>
+              <p class="card-subtitle">Proposed transformations; see the execution log to distinguish applied and deferred steps.</p>
             </div>
             {% if result.cleaning_plan.cleaning_steps %}
               <table>
@@ -1051,8 +1103,8 @@
     <div class="card">
       <div class="card-header">
         <div class="section-badge badge-blue">Before / after preview</div>
-        <div class="card-title">Inspect the cleaned result visually</div>
-        <p class="card-subtitle">Compare the first rows of the original dataset and the cleaned output side by side.</p>
+        <div class="card-title">Inspect the validated output visually</div>
+        <p class="card-subtitle">Compare the first rows of the loaded dataset and validated output. Deferred changes will not appear in the output.</p>
       </div>
 
       {% if result.preview_before or result.preview_after %}
