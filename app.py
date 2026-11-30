@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, UploadFile, File, Form, Request
+from engineer_runtime.cleaning_contract import build_cleaning_run_status, build_failed_cleaning_run
 from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -73,6 +74,7 @@ EMPTY_SESSION_STATE = {
     "shared_dataset": EMPTY_SHARED_DATASET.copy(),
     "latest_analysis_report": None,
     "latest_architecture_report": None,
+    "latest_cleaning_run": None,
     "created_at": None,
     "updated_at": None,
 }
@@ -125,6 +127,9 @@ def load_session_state(request: Request) -> Dict[str, Any]:
     if "latest_architecture_report" not in state:
         state["latest_architecture_report"] = None
 
+    if "latest_cleaning_run" not in state:
+        state["latest_cleaning_run"] = None
+
     if "created_at" not in state:
         state["created_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -153,6 +158,8 @@ def get_current_shared_dataset(request: Request) -> Optional[Dict[str, Any]]:
 def set_current_shared_dataset(request: Request, path: str, source: str) -> Dict[str, Any]:
     state = load_session_state(request)
     state["shared_dataset"] = build_dataset_meta(path, source=source)
+    if source != "cleaner_output":
+        state["latest_cleaning_run"] = None
     save_session_state(request, state)
     return state["shared_dataset"]
 
@@ -160,6 +167,7 @@ def set_current_shared_dataset(request: Request, path: str, source: str) -> Dict
 def clear_current_shared_dataset(request: Request) -> None:
     state = load_session_state(request)
     state["shared_dataset"] = EMPTY_SHARED_DATASET.copy()
+    state["latest_cleaning_run"] = None
     save_session_state(request, state)
 
 
@@ -807,6 +815,10 @@ async def clean_dataset(
         cleaned_path = result.get("cleaned_file_path")
         if cleaned_path and os.path.exists(cleaned_path):
             set_current_shared_dataset(request, cleaned_path, source="cleaner_output")
+        result["cleaning_ui"] = build_cleaning_run_status(result)
+        state = load_session_state(request)
+        state["latest_cleaning_run"] = result["cleaning_ui"]
+        save_session_state(request, state)
 
         return templates.TemplateResponse(
             request,
@@ -827,6 +839,9 @@ async def clean_dataset(
                 os.remove(dataset_path)
             except OSError:
                 pass
+        state = load_session_state(request)
+        state["latest_cleaning_run"] = build_failed_cleaning_run()
+        save_session_state(request, state)
         print("CLEANING ENDPOINT ERROR:", type(e).__name__)
         return templates.TemplateResponse(
             request,
@@ -1034,6 +1049,7 @@ async def studio_overview(request: Request):
         "missing_by_column": diagnostics,
         "latest_analysis_available": bool(state.get("latest_analysis_report")),
         "latest_architecture_available": bool(state.get("latest_architecture_report")),
+        "latest_cleaning_run": state.get("latest_cleaning_run"),
         "updated_at": state.get("updated_at"),
         "message": message,
     }
