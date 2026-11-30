@@ -59,3 +59,14 @@
 .cleaner-simple code{font-size:11px;overflow-wrap:anywhere}
 @media(max-width:900px){.cleaner-two-preview{grid-template-columns:1fr}.cleaner-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:680px){.cleaner-panel{padding:16px}.cleaner-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cleaner-panel-heading{flex-wrap:wrap}.cleaner-details>summary{align-items:flex-start;flex-wrap:wrap}.cleaner-details>summary .cleaner-muted{margin-left:0}}
+
+/* Phase 2D: compact, clearly authorized review controls */
+.cleaner-review-card{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:9px;background:var(--slate-soft)}
+.cleaner-review-card .cleaner-panel-heading{margin-bottom:10px}
+.cleaner-review-card h3{margin:0 0 5px}
+.cleaner-review-card code{white-space:pre-wrap;overflow-wrap:anywhere}
+.cleaner-review-form{margin-top:15px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.cleaner-confirm{display:flex;align-items:flex-start;gap:10px;font-size:12px;color:var(--text);line-height:1.55}
+.cleaner-confirm input{margin:3px 0 0;flex-shrink:0;accent-color:var(--primary)}
+.cleaner-review-form button:focus-visible{outline:2px solid var(--primary-2);outline-offset:3px}
+@media(max-width:680px){.cleaner-review-card{padding:12px}.cleaner-review-form button{width:100%;white-space:normal}}
