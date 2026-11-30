@@ -225,13 +225,14 @@ class CleaningPlannerAgent:
             if col.get("protected") or col.get("possible_pii") or _is_protected_id_column(name, role):
                 continue
             dtype = str(col.get("dtype", "")).lower()
+            text_dtype = dtype in {"object", "str"} or dtype.startswith("string")
             if col.get("placeholder_candidate_count", 0):
                 issue(name, "invalid_placeholder_values", "Review possible literal placeholders against business meaning.")
                 step(name, "replace_invalid_values", {}, "Potential placeholders are not treated as missing without a contract.")
-            if role in {"datetime", "datetime_candidate"} and ("object" in dtype or "string" in dtype):
+            if role in {"datetime", "datetime_candidate"} and text_dtype:
                 issue(name, "inconsistent_format", "Declare the source date format before normalization.")
                 step(name, "standardize_date", {}, "Date format requires an explicit contract.")
-            elif role in {"metric", "numeric"} and ("object" in dtype or "string" in dtype):
+            elif role in {"metric", "numeric"} and text_dtype:
                 issue(name, "type_mismatch", "Review numeric representation and precision.")
                 step(name, "cast_type", {"target_type": "number"}, "Policy must prove the conversion is exact.")
             elif role == "categorical":
