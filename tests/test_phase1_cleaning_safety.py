@@ -176,6 +176,19 @@ class PublicationGateTests(unittest.TestCase):
             self.assertEqual(first["rows_before_cleaning"], first["rows_after_cleaning"])
             self.assertEqual(first["publication_status"], "validated_pending_review")
 
+    def test_high_precision_json_values_survive_file_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "phase1_precise.json"
+            path.write_text(
+                json.dumps([{"order_id": "001", "amount": 0.123456789012345}]),
+                encoding="utf-8"
+            )
+            result = run_cleaning_pipeline(str(path))
+            self.assertTrue(result["cleaning_validation"]["passed"])
+            saved = load_dataset(result["cleaned_file_path"]).dataframe
+            self.assertEqual(saved.loc[0, "amount"], 0.123456789012345)
+            self.assertEqual(saved.loc[0, "order_id"], "001")
+
     def test_pipeline_rejects_failed_execution_before_creating_any_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "phase1_failed_input.csv"
