@@ -64,6 +64,7 @@
       <p class="cleaner-trust-text"><strong>File integrity validated · Business quality not rated.</strong> Validation checks safe transformations and file preservation, not whether every value is factually correct.</p>
       <div class="cleaner-stats" aria-label="Cleaning execution summary">
         <div><strong>{{ ui.applied_steps }}</strong><span>Steps applied</span></div>
+        <div><strong>{{ ui.converted_cells | default(0) }}</strong><span>Cells converted</span></div>
         <div><strong>{{ ui.review_required_steps }}</strong><span>Require review</span></div>
         <div><strong>{{ ui.source_issue_count }}</strong><span>Source findings</span></div>
         <div><strong>{{ ui.failed_steps }}</strong><span>Failed steps</span></div>
@@ -99,7 +100,15 @@
               <tr>
                 <td>{{ step.action | replace("_", " ") }}</td>
                 <td>{{ step.column or "Entire dataset" }}</td>
-                <td>{{ step.reason }}</td>
+                <td>{{ step.reason }}
+                  <div class="cleaner-muted">
+                    {% if step.candidate_rows is not none %}
+                      {{ step.candidate_rows }} candidate row(s) · {{ step.impact_basis }}
+                    {% else %}
+                      {{ step.impact_basis }}
+                    {% endif %}
+                  </div>
+                </td>
               </tr>
               {% endif %}
             {% endfor %}
@@ -187,7 +196,7 @@
     <details class="cleaner-panel cleaner-details" id="audit-details">
       <summary>Technical details <span class="cleaner-muted">Execution log, planner suggestions and validation</span></summary>
       <div class="cleaner-fold-body">
-        <p class="cleaner-muted">Run ID: <code>{{ ui.run_id }}</code> · Contract version {{ ui.schema_version }} · Integrity: {{ "passed" if ui.validation_passed else "failed" }}</p>
+        <p class="cleaner-muted">Run ID: <code>{{ ui.run_id }}</code> · Contract version {{ ui.schema_version }} · Integrity: {{ "passed" if ui.validation_passed else "failed" }} · Executor: {{ ui.execution_engine }}</p>
         {% if result.source_warnings %}
           <h3>Source warnings</h3>
           <ul>{% for warning in result.source_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
@@ -195,12 +204,12 @@
         <h3>Executed rule log</h3>
         <div class="cleaner-table-scroll">
           <table>
-            <thead><tr><th>Action</th><th>Column</th><th>Status</th><th>Reason</th></tr></thead>
+            <thead><tr><th>Action</th><th>Column</th><th>Status</th><th>Converted cells</th><th>Reason</th></tr></thead>
             <tbody>
             {% for step in result.execution_log %}
-              <tr><td>{{ step.action }}</td><td>{{ step.column or "Entire dataset" }}</td><td>{{ step.status }}</td><td>{{ step.reason or step.error or "—" }}</td></tr>
+              <tr><td>{{ step.action }}</td><td>{{ step.column or "Entire dataset" }}</td><td>{{ step.status }}</td><td>{{ step.cells_converted | default("—") }}</td><td>{{ step.reason or step.error or "—" }}</td></tr>
             {% else %}
-              <tr><td colspan="4">No rules were executed.</td></tr>
+              <tr><td colspan="5">No rules were executed.</td></tr>
             {% endfor %}
             </tbody>
           </table>
