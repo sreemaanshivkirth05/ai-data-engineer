@@ -151,7 +151,7 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
                 )
 
 
-def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig", date_column: str = "", date_format: str = "", business_contracts: dict | None = None):
+def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig", date_column: str = "", date_format: str = "", business_contracts: dict | None = None, allow_ai_planner: bool = False):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
@@ -165,7 +165,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     # An explicit source contract reports violations but NEVER mutates data.
     date_contract = evaluate_date_contract(working_df, date_column, date_format)
     contract_results = evaluate_business_contracts(working_df, business_contracts)
-    contract_columns = {item['column'] for item in contract_results}
+    contract_columns = {column for item in contract_results for column in item.get('columns', [item['column']])}
     if date_contract:
         contract_columns.add(date_contract['column'])
     quality_diagnostics = diagnose_dataframe(working_df)
@@ -177,7 +177,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     dataset_markdown = profile_result["markdown"]
 
     # ── Generate cleaning plan ───────────────────────────────────
-    planner = CleaningPlannerAgent()
+    planner = CleaningPlannerAgent(allow_ai=allow_ai_planner)
     plan    = planner.run(dataset_profile, business_requirements)
 
     # Deterministically identify review-only text whitespace issues even when
