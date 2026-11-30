@@ -1,3 +1,36 @@
+# Cleaning module — combined batches 3 and 4
+
+## Implemented in this batch
+
+- Approval state and audit events commit together in SQLite. The JSON manifest is now only a diagnostic mirror. Approvals expire (default 1 hour); production mutation approvals fail closed until identity and permission controls exist. Local sessions remain anonymous. This is not enterprise authentication or tamper-evident auditing.
+- File, expanded data, row, column, cell and dataframe budgets are configurable. CSV and JSONL scans enforce shape limits before building full dataframes; Parquet metadata and XLSX expanded sizes are checked. Redundant copies were removed and round-trip verification can fast-path equal non-object columns. The engine remains bounded, in-memory pandas, not an out-of-core processor.
+- Session state uses atomic file replacement. Failed uploads and unpublished outputs are removed where safe. The maintenance CLI removes only recognized old temporary files, dry-run by default, and must be used with the app stopped. Source, published output and audit retention are not automated.
+- The AI planner has a caller-side deadline (default 30 seconds) and at most one outstanding provider request per process, in addition to provider request timeouts. A timed-out network operation cannot be forcibly cancelled; the occupied slot prevents accumulating workers. Live provider validation remains separate.
+- The local, explicitly opted-in approval workflow supports exact category mapping, declared date normalization to ISO, exact fixed-point DECIMAL(p,s) Parquet conversion and explicit placeholder-to-null conversion. It rejects protected fields, overlapping contracts and unprovable decimals; invalid dates remain untouched. Each rule is separately previewed and approved. Original source-contract findings remain source findings, not recomputed output guarantees.
+- The synthetic benchmark runs the pipeline, approval flow and round-trip reload against a labeled fixture. It measures correct/incorrect/missed cell edits, protected field changes, precision, recall, elapsed time and loaded dataframe bytes. It is not a claim about arbitrary datasets.
+- The Cleaner and React overview show the new user-visible states, including approval choices, current export format and resource usage.
+
+## Commands
+
+`python -m engineer_runtime.cleaner_benchmark` — isolated synthetic benchmark; no model call.
+
+`python -m engineer_runtime.cleaner_maintenance` — dry-run abandoned temporary output cleanup. Stop the application first; add `--apply` to delete only the listed class of temporary files.
+
+`python -m unittest discover -s tests -p "test_*.py"` — regression suite.
+
+## Open release gates
+
+1. Real authentication, role-based authorization, authenticated audit identities, rollback UI and operational recovery across DB, session and filesystem boundaries.
+2. A genuinely out-of-core or distributed engine, async jobs, concurrency and throughput/load benchmarks on representative large datasets, and deployment memory limits.
+3. Retention policy for published outputs, source datasets and audit records, with safe reference tracking and user deletion controls.
+4. Live Ollama/Hugging Face verification with configured credentials/models; broader security and privacy threat review.
+5. Dedicated business-authorized duplicate removal/quarantine and imputation policies; no guessing or destructive corrections are enabled. Confirm declared correction eligibility and output fidelity for each dataset.
+6. Independent labeled real-world benchmarks and final manual/browser verification, including accessibility, download/analysis integration and error states.
+
+The previous roadmap is preserved below for context. Its earlier status labels are historical; use the open release gates above for current status.
+
+---
+
 # Cleaning module remaining work (after business contract batch 2)
 
 This is a **planning estimate**, not a claim that a fixed number of commits
