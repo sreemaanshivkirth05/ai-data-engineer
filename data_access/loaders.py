@@ -159,26 +159,30 @@ def load_dataset(path: str) -> DatasetBundle:
         df = _read_delimited_preserving_keys(path, "\t")
 
     elif dataset_format == "xlsx":
-        excel_file = pd.ExcelFile(path)
-        metadata["sheet_names"] = excel_file.sheet_names
-
-        if not excel_file.sheet_names:
-            raise ValueError("Excel file does not contain any sheets.")
-
-        if len(excel_file.sheet_names) > 1:
-            raise ValueError(
-                "Workbook contains multiple sheets; select a sheet explicitly "
-                "before importing (automatic first-sheet selection is unsafe)."
+        # Explicit selection is required for multi-sheet workbooks. Use an
+        # ExcelFile context so failed imports still close file handles.
+        with pd.ExcelFile(path) as excel_file:
+            metadata["sheet_names"] = excel_file.sheet_names
+            if not excel_file.sheet_names:
+                raise ValueError("Excel file does not contain any sheets.")
+            if len(excel_file.sheet_names) > 1:
+                raise ValueError(
+                    "Workbook contains multiple sheets; select a sheet explicitly "
+                    "before importing (automatic first-sheet selection is unsafe)."
+                )
+            selected_sheet = excel_file.sheet_names[0]
+            first_row = pd.read_excel(
+                excel_file, sheet_name=selected_sheet, header=None, nrows=1
             )
-        selected_sheet = excel_file.sheet_names[0]
-        first_row = pd.read_excel(path, sheet_name=selected_sheet, header=None, nrows=1)
-        if first_row.empty:
-            raise ValueError("Excel sheet has no header row.")
-        _check_column_labels([
-            "" if pd.isna(v) else v for v in first_row.iloc[0].tolist()
-        ])
-        df = pd.read_excel(path, sheet_name=selected_sheet)
-        metadata["selected_sheet"] = selected_sheet
+            if first_row.empty:
+                raise ValueError("Excel sheet has no header row.")
+            headers = [
+                "" if pd.isna(v) else str(v) for v in first_row.iloc[0].tolist()
+            ]
+            _check_column_labels(headers)
+            dtype = {name: "string" for name in headers if is_identifier(name)}
+            df = pd.read_excel(excel_file, sheet_name=selected_sheet, dtype=dtype)
+            metadata["selected_sheet"] = selected_sheet
 
     elif dataset_format == "json":
         with open(path, "r", encoding="utf-8") as f:
