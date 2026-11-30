@@ -16,6 +16,8 @@ export type CleaningRunStatus = {
   description: string;
   run_id: string | null;
   applied_steps: number;
+  converted_cells?: number;
+  execution_engine?: string;
   review_required_steps: number;
   failed_steps: number;
   changes_applied: boolean;
