@@ -30,6 +30,12 @@ PROTECTED_PHRASES = {
     ("employee", "name"), ("date", "birth"), ("birth", "date"),
 }
 STANDALONE_PROTECTED = {"name", "code", "key", "ref", "reference", "account"}
+# These field names describe labels, not quantities. Even perfectly parseable
+# numeric category codes must not be coerced without a declared column contract.
+CATEGORICAL_FIELD_TOKENS = {
+    "country", "state", "region", "status", "category", "segment",
+    "department", "location", "currency", "channel", "gender", "code",
+}
 SUPPORTED_ACTIONS = {
     "replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
     "standardize_date", "remove_duplicates", "clip_outliers",
@@ -147,6 +153,8 @@ def assess_step(df, step):
         if not isinstance(params, dict):
             return False, "Invalid conversion parameters"
         if str(params.get("target_type", "")).strip().lower() == "number":
+            if set(column_tokens(column)) & CATEGORICAL_FIELD_TOKENS:
+                return False, "Categorical or code-like field requires an explicit numeric contract"
             return _safe_numeric_cast(series)
         return False, "Only exact numeric casts can run automatically"
     return False, "Action requires review"
