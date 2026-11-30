@@ -31,7 +31,7 @@ def build_cleaning_run_status(result):
     elif pending:
         status, headline, detail = (
             "validated_pending_review", "Validated output — no changes applied",
-            "Proposed changes remain deferred. A limited whitespace review can be approved separately where offered."
+            "Proposed changes remain deferred. Eligible corrections can be approved separately where offered."
         )
     elif changes:
         status, headline, detail = (
@@ -60,6 +60,7 @@ def build_cleaning_run_status(result):
         "converted_cells": int(summary.get("converted_cells", 0)),
         "execution_engine": str(summary.get("execution_engine") or "safe-cast-v1"),
         "output_format": str(result.get("output_format") or "unknown"),
+        "resource_usage": result.get("resource_usage"),
         "date_contract": result.get("date_contract"),
         "business_contracts": result.get("business_contracts") or [],
         "spreadsheet_risk_detected": bool(result.get("spreadsheet_risk_detected", False)),
@@ -94,6 +95,7 @@ def build_failed_cleaning_run():
         "converted_cells": 0,
         "execution_engine": "safe-cast-v1",
         "output_format": None,
+        "resource_usage": None,
         "date_contract": None,
         "business_contracts": [],
         "spreadsheet_risk_detected": False,
