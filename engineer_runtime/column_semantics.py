@@ -9,6 +9,7 @@ import pandas as pd
 from pandas.api.types import is_bool_dtype, is_datetime64_any_dtype, is_numeric_dtype
 
 from engineer_runtime.cleaning_policy import column_tokens, is_identifier
+from engineer_runtime.sensitive_data import has_sensitive_text
 
 
 DATE_TOKENS = frozenset({"date", "datetime", "timestamp", "time"})
@@ -69,8 +70,9 @@ def has_sensitive_values(series):
     sample = _sample(series)
     if len(sample) == 0:
         return False
-    values = sample.astype(str).str.strip()
-    return float(values.map(lambda value: bool(EMAIL_RE.fullmatch(value))).mean()) >= 0.8
+    # A single matching example may indicate a sensitive mixed-content column.
+    # The sample values are intended for prompts and previews: fail closed.
+    return bool(sample.map(has_sensitive_text).any())
 
 
 def classify_column(name, series):
@@ -84,7 +86,7 @@ def classify_column(name, series):
         return {
             "semantic_type": "id",
             "semantic_confidence": "high",
-            "semantic_evidence": "Protected field name" if name_protected else "Email-like source values",
+            "semantic_evidence": "Protected field name" if name_protected else "Sensitive-looking source values",
             "protected": True,
             "possible_pii": possible_pii,
         }
