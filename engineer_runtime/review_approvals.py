@@ -369,6 +369,7 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
         "output_path": output_path, "output_hash": output_hash,
         "initial_output_path": output_path, "initial_output_hash": output_hash,
         "rolled_back": False,
+        "retention_files": {source_path: source_hash, output_path: output_hash},
         "policy_version": POLICY_VERSION, "created_at": utcnow(),
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
         "audit_salt": secrets.token_hex(32),
@@ -408,6 +409,8 @@ def _read_manifest(run_id, session_id, connection=None):
     if not row:
         raise ValueError("Review run unavailable; rerun cleaning")
     record = json.loads(row[0])
+    if record.get("retired"):
+        raise ValueError("Review run retired by retention policy")
     if record.get("session_digest") != _session_digest(session_id):
         raise ValueError("Review belongs to a different browser session")
     if record.get("policy_version") != POLICY_VERSION:
@@ -605,6 +608,8 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         record["output_path"] = new_path
         record["output_hash"] = new_hash
         record["decimal_types"] = decimal_types
+        if "retention_files" in record:
+            record["retention_files"][new_path] = new_hash
         next_token = secrets.token_urlsafe(32)
         record["token_hash"] = hashlib.sha256(next_token.encode()).hexdigest()
         connection.execute("UPDATE review_state SET record_json = ? WHERE run_id = ?", (json.dumps(record), run_id))
