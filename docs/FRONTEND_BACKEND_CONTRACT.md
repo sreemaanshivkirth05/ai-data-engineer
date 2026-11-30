@@ -4,7 +4,7 @@ Every backend change that affects an end-user workflow must have a corresponding
 visible frontend result. This is a development rule, **not** a claim that arbitrary
 new Python fields appear automatically in React.
 
-## Cleaner presentation contract (v1)
+## Cleaner presentation contract (v2)
 
 Source of truth: `engineer_runtime/cleaning_contract.py`.
 
@@ -99,6 +99,39 @@ or trusted single-user development workspace.
 Test via `tests/test_cleaner_review_approvals.py` and the regular backend/React
 CI workflows. Browser visuals and accessibility require a manual pass.
 
+## File-boundary hardening (ingestion, export and privacy)
+
+The Cleaner form provides an explicit `UTF-8` (default) or `Latin-1`
+text-file decoding choice; CSV delimiter sniffing handles common comma,
+semicolon, pipe and tab separators, while TSV uses its declared tab format.
+Ambiguous, malformed or nested records remain fail-closed. Legacy `.xls`
+files are not safely supported and must be converted to `.xlsx` or CSV.
+Excel formula cells are rejected before any value may be silently lost.
+Blank integer cells are handled with pandas' nullable `Int64` when the
+input is safely representable, avoiding accidental `10.0` output.
+
+Untrusted CSV/Excel text beginning with a spreadsheet formula prefix is
+never exported directly as an executable spreadsheet cell. When present in
+a validated CSV/Excel cleaning run, the output format switches to Parquet
+**without altering source values**. The normal `save_dataframe` CSV/XLSX
+paths independently reject these unsafe values. Ordinary signed numeric text
+is not treated as an executable formula.
+
+`cleaning_contract.py` exposes `output_format`,
+`spreadsheet_risk_detected`, and bounded `source_warnings` so both
+`templates/engineer.html` and the React overview explain a Parquet
+fallback. The UI shows the chosen text encoding and output format.
+
+`engineer_runtime/sensitive_data.py` detects some email, phone, tax-ID
+and long-account-number-like values. A single match in the classifier's
+sample now withholds that column's example values from AI-facing profiles;
+rendered source/output previews also mask matching values individually.
+This is **best-effort masking, not comprehensive PII detection**. It does
+not constitute proof that an external AI request contains no sensitive
+information.
+
+Regression tests: `tests/test_cleaner_input_export_hardening.py`.
+
 ## Mandatory change checklist
 
 When adding or changing a Cleaner backend feature:
@@ -119,9 +152,9 @@ When adding or changing a Cleaner backend feature:
 
 **Technical boundary:** `/clean` still uses server-rendered Jinja while the
 overview uses React. They share visual tokens and a data contract, not a single
-React component tree. The latest run *summary* survives navigation; full
-row-level details are shown only on the POST result page and are not persisted
-as an interactive review/approval workflow.
+React component tree. The latest run *summary* survives navigation; raw row-level source previews are only shown on the POST result page;
+review examples and anonymized audit metadata are available on the dedicated
+session-bound approval page.
 
 ## Free templates and visual changes
 
