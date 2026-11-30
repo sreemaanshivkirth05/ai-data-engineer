@@ -16,6 +16,7 @@ from engineer_runtime.cleaning_review import preview_plan, validate_result, audi
 from data_access.loaders import load_dataset, save_dataframe
 from engineer_runtime.output_safety import spreadsheet_formula_columns
 from engineer_runtime.column_semantics import classify_column
+from engineer_runtime.sensitive_data import has_sensitive_text
 
 
 def preview_records(df: pd.DataFrame):
@@ -26,6 +27,10 @@ def preview_records(df: pd.DataFrame):
         classification = classify_column(column, df[column])
         if classification["possible_pii"] or classification["protected"]:
             sample[column] = "[redacted]"
+        else:
+            sample[column] = sample[column].map(
+                lambda value: "[redacted]" if has_sensitive_text(value) else value
+            )
     return sample.to_dict(orient="records")
 
 
