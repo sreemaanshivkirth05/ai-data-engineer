@@ -90,7 +90,12 @@
         <span class="cleaner-muted">{{ ui.review_required_steps }} pending · {{ ui.applied_steps }} applied</span>
       </div>
       {% if ui.review_required_steps %}
-        <p>These suggested transformations require review and were <strong>not executed</strong>. Approval and execution are not yet available.</p>
+        <p>These suggested transformations were <strong>not executed</strong>. Only supported outer-whitespace corrections have a secure session-bound approval workflow; other suggestions remain deferred.</p>
+        {% if ui.can_approve %}
+          <div class="cleaner-actions">
+            <a class="cleaner-primary" href="/clean/review">Review {{ ui.reviewable_steps }} safe whitespace rule(s)</a>
+          </div>
+        {% endif %}
         <div class="cleaner-table-scroll">
           <table>
             <thead><tr><th>Action</th><th>Column</th><th>Why it needs review</th></tr></thead>
@@ -221,7 +226,19 @@
       </div>
     </details>
   {% else %}
-    <section class="cleaner-note">No cleaning run yet. Upload a dataset to see its validation status, proposed changes and source diagnostics.</section>
+    {% if session_cleaning_summary and session_cleaning_summary.status != "failed" %}
+      <section class="cleaner-panel">
+        <div class="cleaner-step">Latest session result</div>
+        <h2>{{ session_cleaning_summary.headline }}</h2>
+        <p>{{ session_cleaning_summary.description }}</p>
+        <p class="cleaner-muted">{{ session_cleaning_summary.approved_steps | default(0) }} explicitly approved rule(s), {{ session_cleaning_summary.approved_cells | default(0) }} reviewed cell edits. Business quality is not rated.</p>
+        {% if session_cleaning_summary.can_approve %}
+          <a href="/clean/review" class="cleaner-primary">Review remaining safe corrections</a>
+        {% endif %}
+      </section>
+    {% else %}
+      <section class="cleaner-note">No cleaning run yet. Upload a dataset to see its validation status, proposed changes and source diagnostics.</section>
+    {% endif %}
   {% endif %}
 </div>
 {% endblock %}
