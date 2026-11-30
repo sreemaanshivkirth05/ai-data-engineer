@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Tuple
 import pandas as pd
 from engineer_runtime.cleaning_policy import is_identifier
 from engineer_runtime.output_safety import assert_safe_spreadsheet_export
+from engineer_runtime.resource_limits import check_shape
 
 
 SUPPORTED_FORMATS = {
@@ -151,7 +152,7 @@ def _guard_excel_formulas(path: str, sheet_name: str) -> None:
         workbook.close()
 
 
-def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-sig") -> pd.DataFrame:
+def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-sig", budget=None) -> pd.DataFrame:
     # Strictly scan every record before pandas can mangle duplicate headers,
     # pad incomplete rows or coerce lexical values like 0012 and 10.50.
     sep = _delimited_separator(path, sep, encoding)
@@ -160,6 +161,9 @@ def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-
         try:
             headers = next(reader)
             _check_column_labels(headers)
+            if budget:
+                check_shape(0, len(headers), budget)
+            records_seen = 0
             force_text = {name for name in headers if is_identifier(name)}
             # Preserve integer dtype with missing entries instead of float 10.0.
             nullable_int = {name: True for name in headers}
@@ -167,6 +171,9 @@ def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-
             for record_number, row in enumerate(reader, start=2):
                 if not row:
                     continue
+                records_seen += 1
+                if budget:
+                    check_shape(records_seen, len(headers), budget)
                 if len(row) != len(headers):
                     raise ValueError(
                         f"Delimited record {record_number} has {len(row)} fields; "
@@ -242,7 +249,7 @@ def load_dataframe(path: str) -> pd.DataFrame:
     return load_dataset(path).dataframe
 
 
-def load_dataset(path: str, text_encoding: str = "utf-8-sig") -> DatasetBundle:
+def load_dataset(path: str, text_encoding: str = "utf-8-sig", budget=None) -> DatasetBundle:
     if text_encoding not in {"utf-8-sig", "latin-1"}:
         raise ValueError("Unsupported text encoding: select UTF-8 or Latin-1")
     dataset_format = infer_dataset_format(path)
@@ -252,10 +259,10 @@ def load_dataset(path: str, text_encoding: str = "utf-8-sig") -> DatasetBundle:
     metadata: Dict[str, Any] = {}
 
     if dataset_format == "csv":
-        df = _read_delimited_preserving_keys(path, ",", text_encoding)
+        df = _read_delimited_preserving_keys(path, ",", text_encoding, budget)
 
     elif dataset_format == "tsv":
-        df = _read_delimited_preserving_keys(path, "\t", text_encoding)
+        df = _read_delimited_preserving_keys(path, "\t", text_encoding, budget)
 
     elif dataset_format == "xlsx":
         # Explicit selection is required for multi-sheet workbooks. Use an
@@ -294,7 +301,8 @@ def load_dataset(path: str, text_encoding: str = "utf-8-sig") -> DatasetBundle:
 
     elif dataset_format == "jsonl":
         records = []
-        with open(path, "r", encoding="utf-8") as f:
+        keys = set()
+        with open(path, "r", encoding=text_encoding) as f:
             for line_no, line in enumerate(f, start=1):
                 stripped = line.strip()
                 if not stripped:
@@ -307,6 +315,9 @@ def load_dataset(path: str, text_encoding: str = "utf-8-sig") -> DatasetBundle:
                     ) from error
                 if not isinstance(record, dict):
                     raise ValueError(f"JSONL line {line_no} must contain an object.")
+                if budget:
+                    keys.update(record)
+                    check_shape(len(records) + 1, len(keys), budget)
                 records.append(record)
         if not records:
             raise ValueError("JSONL file did not contain any records.")
