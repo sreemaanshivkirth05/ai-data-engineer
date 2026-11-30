@@ -2,7 +2,8 @@ import pandas as pd
 from typing import Dict, Any, Optional
 
 from data_access.loaders import load_dataframe
-from engineer_runtime.cleaning_policy import is_identifier
+from engineer_runtime.cleaning_policy import column_tokens
+from engineer_runtime.column_semantics import classify_column, METRIC_TOKENS, ISO_DATE_RE
 
 
 class DatasetProfilerAgent:
@@ -45,23 +46,19 @@ class DatasetProfilerAgent:
                 col_profile["null_count"] == 0 and col_profile["unique_count"] == len(df)
             )
 
-            pii_keywords = ["name", "email", "phone", "ssn", "address"]
-            col_lower = str(col).lower().strip()
-            col_profile["possible_pii"] = any(k in col_lower for k in pii_keywords)
+            classification = classify_column(col, series)
+            col_profile.update(classification)
+            # Do not present raw examples from protected or PII-like columns.
+            if classification["protected"] or classification["possible_pii"]:
+                col_profile["sample_values"] = []
 
-            col_profile["semantic_type"] = self._infer_semantic_type(
-                col_name=col_lower,
-                dtype=str(series.dtype),
-                is_candidate_key=col_profile["is_candidate_key"],
-                unique_ratio=unique_ratio,
-            )
-
-            numeric_series = pd.to_numeric(series, errors="coerce").dropna()
-            if len(numeric_series) > 0:
-                col_profile["stats"]["min"] = round(float(numeric_series.min()), 4)
-                col_profile["stats"]["max"] = round(float(numeric_series.max()), 4)
-                col_profile["stats"]["mean"] = round(float(numeric_series.mean()), 4)
-                col_profile["stats"]["median"] = round(float(numeric_series.median()), 4)
+            if classification["semantic_type"] in {"metric", "numeric"}:
+                numeric_series = pd.to_numeric(series, errors="coerce").dropna()
+                if len(numeric_series) > 0:
+                    col_profile["stats"]["min"] = round(float(numeric_series.min()), 4)
+                    col_profile["stats"]["max"] = round(float(numeric_series.max()), 4)
+                    col_profile["stats"]["mean"] = round(float(numeric_series.mean()), 4)
+                    col_profile["stats"]["median"] = round(float(numeric_series.median()), 4)
 
             col_profiles.append(col_profile)
 
@@ -72,38 +69,39 @@ class DatasetProfilerAgent:
 
         date_range_start = None
         date_range_end = None
-        datetime_dtype_cols = df.select_dtypes(
-            include=["datetime64[ns]", "datetime64[ns, UTC]"]
-        ).columns.tolist()
-        if not datetime_dtype_cols:
-            for c in df.columns:
-                if any(k in str(c).lower() for k in ["date", "time", "timestamp"]):
-                    parsed = pd.to_datetime(df[c], errors="coerce")
-                    if parsed.notna().sum() > 0:
-                        datetime_dtype_cols.append(c)
-                        break
-        if datetime_dtype_cols:
+        # Date coverage is computed only from native datetime columns or fully
+        # ISO-like values. Ambiguous day/month text is NOT guessed for display.
+        for column in df.columns:
+            series = df[column]
+            classification = next(c for c in col_profiles if c["name"] == str(column))
+            if classification["semantic_type"] != "datetime":
+                continue
+            non_null = series.dropna()
+            if non_null.empty:
+                continue
+            if not pd.api.types.is_datetime64_any_dtype(series):
+                values = non_null.astype(str).str.strip()
+                if not values.map(lambda value: bool(ISO_DATE_RE.fullmatch(value))).all():
+                    continue
+                parsed = pd.to_datetime(values, format="ISO8601", errors="coerce")
+            else:
+                parsed = series
             try:
-                primary_dt = pd.to_datetime(df[datetime_dtype_cols[0]], errors="coerce").dropna()
-                if len(primary_dt) > 0:
-                    date_range_start = str(primary_dt.min().date())
-                    date_range_end = str(primary_dt.max().date())
-            except Exception:
-                pass
+                parsed = parsed.dropna()
+                if len(parsed):
+                    date_range_start = str(parsed.min().date())
+                    date_range_end = str(parsed.max().date())
+                    break
+            except (AttributeError, TypeError, ValueError):
+                continue
 
-        METRIC_KEYWORDS = [
-            "sales", "revenue", "profit", "amount", "cost", "price",
-            "income", "margin", "quantity", "qty", "units", "discount",
-            "value", "score", "rate", "total", "spend", "count"
+        metric_candidates = [
+            column["name"] for column in col_profiles
+            if column["semantic_type"] in {"metric", "numeric"}
+            and set(column_tokens(column["name"])) & METRIC_TOKENS
         ]
-        metric_candidates = []
-        for c in col_profiles:
-            if c["semantic_type"] in ("metric", "numeric"):
-                col_lower_name = c["name"].lower().replace("_", " ")
-                if any(kw in col_lower_name for kw in METRIC_KEYWORDS):
-                    metric_candidates.append(c["name"])
         if not metric_candidates:
-            metric_candidates = [c["name"] for c in numeric_cols[:3]]
+            metric_candidates = [column["name"] for column in numeric_cols[:3]]
 
         profile = {
             "row_count": int(len(df)),
@@ -134,44 +132,14 @@ class DatasetProfilerAgent:
         return load_dataframe(self.dataset_path)
 
     def _infer_semantic_type(
-        self,
-        col_name: str,
-        dtype: str,
-        is_candidate_key: bool,
-        unique_ratio: float = 0.0,
+        self, col_name: str, dtype: str, is_candidate_key: bool,
+        unique_ratio: float = 0.0, series: Optional[pd.Series] = None
     ) -> str:
-        # Uniqueness alone does not prove a field is an identifier.
-        # A column of unique prices or measurements must remain numeric.
-        if is_identifier(col_name):
-            return "id"
-
-        if any(x in col_name for x in ["date", "time", "timestamp", "month", "year", "quarter"]):
-            return "datetime"
-        if "datetime" in dtype.lower():
-            return "datetime"
-
-        if any(x in col_name for x in [
-            "sales", "revenue", "profit", "cost", "price", "amount",
-            "discount", "quantity", "qty", "total", "salary", "age",
-            "score", "rate", "count", "spend", "margin"
-        ]):
-            return "metric"
-
-        if any(x in col_name for x in [
-            "region", "country", "state", "city", "category", "segment",
-            "product", "channel", "customer", "department", "status",
-            "location", "payment", "method", "item", "ship mode",
-            "sub-category", "sub category"
-        ]):
-            return "categorical"
-
-        lower_dtype = dtype.lower()
-        if "int" in lower_dtype or "float" in lower_dtype or "decimal" in lower_dtype:
-            return "numeric"
-        if "object" in lower_dtype or "string" in lower_dtype:
-            return "categorical"
-
-        return "unknown"
+        """Compatibility adapter for callers of the old inference helper."""
+        if series is None:
+            # Never infer a decisive semantic type from name alone.
+            series = pd.Series([], dtype=dtype if dtype != "object" else "object")
+        return classify_column(col_name, series)["semantic_type"]
 
     def _safe_missing_pct(self, df: pd.DataFrame) -> float:
         if len(df) == 0 or len(df.columns) == 0:
