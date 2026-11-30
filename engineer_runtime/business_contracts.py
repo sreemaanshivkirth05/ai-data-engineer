@@ -4,6 +4,7 @@ All results are counts and row positions, not raw cell values or user-supplied
 category/placeholder values. Decimal validation uses Decimal rather than float.
 """
 import json
+import math
 import numbers
 import re
 from decimal import Decimal
@@ -60,13 +61,15 @@ def _result(rule, title, column, checked, valid, missing, invalid_positions, **e
 
 
 def _decimal(value):
-    """Only exact textual/integer/Decimal evidence; binary floats are unverified."""
+    """Use exact represented values, never round binary floats to a decimal."""
     if isinstance(value, bool):
         return None
     if isinstance(value, Decimal):
         return value if value.is_finite() else None
     if isinstance(value, numbers.Integral):
         return Decimal(int(value))
+    if isinstance(value, numbers.Real):
+        return Decimal.from_float(float(value)) if math.isfinite(value) else None
     if isinstance(value, str) and len(value) <= 256 and _DECIMAL_TEXT.fullmatch(value):
         return Decimal(value)
     return None
@@ -96,7 +99,7 @@ def evaluate_decimal(frame, column="", precision="", scale=""):
             fractional = max(0, -exact.as_tuple().exponent)
             integer = max(0, exact.adjusted() + 1) if exact else 0
             fits = fractional <= s and integer <= p - s
-        elif isinstance(value, numbers.Real):
+        if not fits and isinstance(value, numbers.Real) and not isinstance(value, numbers.Integral):
             unverified += 1
         if fits:
             valid += 1
@@ -122,7 +125,7 @@ def evaluate_category(frame, column="", allowed_json="", mappings_json=""):
                    or k in allowed for k, v in mappings.items())):
         raise ValueError("Mappings must map non-allowed strings directly to an allowed category")
     checked = valid = missing = candidates = 0
-    invalid = []
+    invalid, candidate_positions = [], []
     for row, value in enumerate(series, 1):
         if pd.isna(value):
             missing += 1
@@ -133,11 +136,13 @@ def evaluate_category(frame, column="", allowed_json="", mappings_json=""):
         else:
             if isinstance(value, str) and value in mappings:
                 candidates += 1
+                if len(candidate_positions) < 5:
+                    candidate_positions.append(row)
             if len(invalid) < 5:
                 invalid.append(row)
     return _result("category-v1", "Category allowlist check", column, checked, valid, missing, invalid,
                    detail=f"{len(allowed)} allowed categories; {len(mappings)} explicit mappings (preview only)",
-                   candidate_rows=candidates)
+                   candidate_rows=candidates, example_candidate_rows=candidate_positions)
 
 
 def evaluate_missing(frame, column="", placeholders_json="", required=False):
@@ -148,13 +153,15 @@ def evaluate_missing(frame, column="", placeholders_json="", required=False):
     series = _field(frame, column)
     tokens = _strings(placeholders_json or "[]", "Missing placeholders", allow_empty_list=True)
     nulls = placeholders = blanks = valid = 0
-    invalid = []
+    invalid, candidate_positions = [], []
     for row, value in enumerate(series, 1):
         is_null = bool(pd.isna(value))
         is_placeholder = not is_null and isinstance(value, str) and value in tokens
         is_blank = not is_null and isinstance(value, str) and not value.strip()
         nulls += int(is_null)
         placeholders += int(is_placeholder)
+        if is_placeholder and len(candidate_positions) < 5:
+            candidate_positions.append(row)
         blanks += int(is_blank and not is_placeholder)
         # Nulls and exact declared tokens are missing; undeclared blanks
         # stay literal data. Requiredness is an explicit business decision.
@@ -166,7 +173,8 @@ def evaluate_missing(frame, column="", placeholders_json="", required=False):
     return _result("missing-v1", "Missing-value policy check", column, len(series), valid, nulls, invalid,
                    detail="Required values" if required else "Missing values permitted",
                    candidate_rows=placeholders, placeholder_rows=placeholders,
-                   undeclared_blank_rows=blanks, required=bool(required))
+                   undeclared_blank_rows=blanks, required=bool(required),
+                   example_candidate_rows=candidate_positions)
 
 
 def evaluate_business_contracts(frame, config=None):
