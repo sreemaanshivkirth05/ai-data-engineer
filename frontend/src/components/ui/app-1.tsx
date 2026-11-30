@@ -78,7 +78,7 @@ export function App1() {
   ];
 
   return <SidebarProvider>
-    <App1Sidebar />
+    <App1Sidebar overview={overview} onRefresh={() => refresh()} />
     <SidebarInset>
       <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-[#303846] bg-[#171d27]/95 px-4 backdrop-blur sm:px-8">
         <SidebarTrigger />
