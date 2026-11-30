@@ -1,3 +1,4 @@
+import csv
 import json
 import os
 from dataclasses import dataclass, field
@@ -61,15 +62,12 @@ def _flatten_json_records(obj: Any) -> Tuple[pd.DataFrame, Dict[str, Any], List[
             return df, metadata, warnings
 
         if len(candidate_tables) > 1:
-            key, value = max(candidate_tables, key=lambda item: len(item[1]))
-            df = pd.json_normalize(value)
-            metadata["json_root"] = key
-            metadata["json_candidate_roots"] = [k for k, _ in candidate_tables]
-            warnings.append(
-                f"Multiple JSON tables detected. Automatically selected '{key}' "
-                f"from {metadata['json_candidate_roots']}."
+            # Auto-selecting the largest list silently ignores other tables.
+            names = ", ".join(str(key) for key, _ in candidate_tables)
+            raise ValueError(
+                f"JSON contains multiple record tables ({names}); "
+                "choose a table explicitly before importing."
             )
-            return df, metadata, warnings
 
         df = pd.json_normalize(obj)
         metadata["json_root"] = "top_level_object"
@@ -81,11 +79,42 @@ def _flatten_json_records(obj: Any) -> Tuple[pd.DataFrame, Dict[str, Any], List[
     raise ValueError("Could not parse JSON into a tabular structure.")
 
 
+def _check_column_labels(labels) -> None:
+    if not labels:
+        raise ValueError("Dataset must contain a header row.")
+    text_labels = [str(x) for x in labels]
+    if any(x.strip() == "" or x.lower().startswith("unnamed:") for x in text_labels):
+        raise ValueError("Dataset contains an empty or unnamed column label.")
+    if len(set(text_labels)) != len(text_labels):
+        raise ValueError("Duplicate column labels require explicit resolution.")
+
+
 def _read_delimited_preserving_keys(path: str, sep: str) -> pd.DataFrame:
-    # Pandas type inference would turn identifiers such as 00123 into 123.
-    headers = pd.read_csv(path, sep=sep, nrows=0).columns
+    # Read with strict CSV semantics before pandas can automatically mangle
+    # duplicate headers, pad missing cells or discard malformed records.
+    with open(path, "r", encoding="utf-8-sig", newline="") as source:
+        reader = csv.reader(source, delimiter=sep, strict=True)
+        try:
+            headers = next(reader)
+            _check_column_labels(headers)
+            for record_number, row in enumerate(reader, start=2):
+                if not row:  # pandas skips blank physical lines by default
+                    continue
+                if len(row) != len(headers):
+                    raise ValueError(
+                        f"Delimited record {record_number} has {len(row)} fields; "
+                        f"expected {len(headers)}."
+                    )
+        except csv.Error as error:
+            raise ValueError(f"Malformed delimited file: {error}") from error
+        except StopIteration as error:
+            raise ValueError("Dataset has no header row.") from error
+    # Don't infer identifier types; 00123 must remain 00123.
     key_types = {col: "string" for col in headers if is_identifier(col)}
-    return pd.read_csv(path, sep=sep, dtype=key_types, keep_default_na=False, na_values=[""])
+    return pd.read_csv(
+        path, sep=sep, dtype=key_types, encoding="utf-8-sig",
+        keep_default_na=False, na_values=[""], on_bad_lines="error"
+    )
 
 
 def load_dataframe(path: str) -> pd.DataFrame:
@@ -110,14 +139,20 @@ def load_dataset(path: str) -> DatasetBundle:
         if not excel_file.sheet_names:
             raise ValueError("Excel file does not contain any sheets.")
 
+        if len(excel_file.sheet_names) > 1:
+            raise ValueError(
+                "Workbook contains multiple sheets; select a sheet explicitly "
+                "before importing (automatic first-sheet selection is unsafe)."
+            )
         selected_sheet = excel_file.sheet_names[0]
+        first_row = pd.read_excel(path, sheet_name=selected_sheet, header=None, nrows=1)
+        if first_row.empty:
+            raise ValueError("Excel sheet has no header row.")
+        _check_column_labels([
+            "" if pd.isna(v) else v for v in first_row.iloc[0].tolist()
+        ])
         df = pd.read_excel(path, sheet_name=selected_sheet)
         metadata["selected_sheet"] = selected_sheet
-
-        if len(excel_file.sheet_names) > 1:
-            warnings.append(
-                f"Multiple Excel sheets detected. Automatically selected '{selected_sheet}'."
-            )
 
     elif dataset_format == "json":
         with open(path, "r", encoding="utf-8") as f:
@@ -134,11 +169,16 @@ def load_dataset(path: str) -> DatasetBundle:
                 if not stripped:
                     continue
                 try:
-                    records.append(json.loads(stripped))
-                except json.JSONDecodeError:
-                    warnings.append(f"Skipped invalid JSONL line {line_no}.")
+                    record = json.loads(stripped)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        f"Invalid JSONL at line {line_no}; import rejected without skipping records."
+                    ) from error
+                if not isinstance(record, dict):
+                    raise ValueError(f"JSONL line {line_no} must contain an object.")
+                records.append(record)
         if not records:
-            raise ValueError("JSONL file did not contain any valid records.")
+            raise ValueError("JSONL file did not contain any records.")
         df = pd.json_normalize(records)
 
     elif dataset_format == "parquet":
@@ -150,8 +190,9 @@ def load_dataset(path: str) -> DatasetBundle:
     if not isinstance(df, pd.DataFrame):
         raise ValueError("Loaded dataset is not a valid dataframe.")
 
-    if len(df.columns) == 0:
-        raise ValueError("Loaded dataset has no columns.")
+    _check_column_labels(df.columns.tolist())
+    if len(df) == 0:
+        raise ValueError("Dataset has no records; no cleaning output was created.")
 
     metadata["row_count"] = int(len(df))
     metadata["column_count"] = int(len(df.columns))
