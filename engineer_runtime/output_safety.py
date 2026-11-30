@@ -20,7 +20,7 @@ def is_formula_risk(value):
     if text[0] not in "=+-@":
         return False
     # Signed numerical values are literal data, not formulas.
-    return not (text[0] in "+-" and bool(_NUMERIC.fullmatch(text)))
+    return not (text[0] in "+-" and bool(_NUMERIC.fullmatch(text.strip())))
 
 
 def spreadsheet_formula_columns(frame):
