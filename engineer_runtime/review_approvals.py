@@ -13,7 +13,13 @@ import re
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import logging
+from engineer_runtime.date_contracts import DATE_FORMATS
+from engineer_runtime.output_safety import is_formula_risk
+from engineer_runtime.sensitive_data import has_sensitive_text
+
+logger = logging.getLogger(__name__)
 
 import pandas as pd
 
@@ -31,6 +37,17 @@ SSN_PATTERN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 CARD_PATTERN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
 FORMULA_PREFIXES = ("=", "+", "-", "@")
 ALLOWED_STEP = "trim_whitespace"
+REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_date"}
+
+
+def review_enabled():
+    # Until authentication/RBAC is integrated, never expose mutation approval
+    # in production. Local development keeps its session-bound review flow.
+    return os.getenv("ENVIRONMENT", "").lower() != "production"
+
+
+def review_ttl_seconds():
+    return max(60, min(86400, int(os.getenv("CLEANER_REVIEW_TTL_SECONDS", "3600"))))
 
 
 def utcnow():
@@ -142,8 +159,87 @@ def propose_whitespace_rules(frame, max_columns=8):
     return rules
 
 
-def _preview(frame, column, limit=5):
-    edits = _trim_pairs(frame, column)
+def _rule_pairs(frame, step):
+    action, column, params = step["action"], step["column"], step["parameters"]
+    if action == ALLOWED_STEP:
+        if params != {"mode": "outer_spaces", "policy_version": POLICY_VERSION}:
+            raise ValueError("Invalid whitespace rule")
+        return _trim_pairs(frame, column)
+    if column not in frame.columns or list(frame.columns).count(column) != 1:
+        raise ValueError("Review column unavailable")
+    series = frame[column]
+    if _sensitive_series(column, series):
+        raise ValueError("Protected or sensitive column cannot be corrected")
+    if params.get("policy_version") != POLICY_VERSION:
+        raise ValueError("Review policy changed")
+    if action == "map_declared_category":
+        mapping = params.get("mapping")
+        if (set(params) != {"policy_version", "mapping"} or not isinstance(mapping, dict)
+                or not 1 <= len(mapping) <= 100
+                or any(not isinstance(k, str) or not isinstance(v, str)
+                       or len(k) > 256 or len(v) > 256 or not v.strip()
+                       or k == v or k in mapping.values()
+                       or has_sensitive_text(k) or has_sensitive_text(v)
+                       or is_formula_risk(k) or is_formula_risk(v) for k, v in mapping.items())):
+            raise ValueError("Invalid or unsafe category mapping")
+    elif action == "normalize_declared_date":
+        if set(params) != {"policy_version", "format"} or params.get("format") not in DATE_FORMATS:
+            raise ValueError("Invalid declared date format")
+    else:
+        raise ValueError("Rule is not implemented")
+    edits = []
+    for pos, value in enumerate(series):
+        if pd.isna(value):
+            continue
+        if not isinstance(value, str):
+            raise ValueError("Correction requires original text values")
+        if action == "map_declared_category":
+            new = mapping.get(value, value)
+        else:
+            try:
+                pattern = DATE_FORMATS[params["format"]]
+                parsed = datetime.strptime(value, pattern)
+                new = parsed.date().isoformat() if parsed.strftime(pattern) == value else value
+            except (ValueError, OverflowError):
+                new = value  # Never infer or repair an invalid date.
+        if new != value:
+            edits.append((pos, value, new))
+            if len(edits) > MAX_APPROVED_CHANGES:
+                raise ValueError("Review exceeds the per-step change limit")
+    return edits
+
+
+def propose_contract_corrections(frame, config, date_contract, results):
+    """Only user-declared, explicitly enabled rules; never AI-provided mappings."""
+    if not config or not config.get("enable_reviewed_corrections") or not review_enabled():
+        return []
+    counts = {}
+    for result in results + ([date_contract] if date_contract else []):
+        for column in result.get("columns", [result["column"]]):
+            counts[column] = counts.get(column, 0) + 1
+    suggestions = []
+    for action, column, params in (
+        ("map_declared_category", config.get("category_column"),
+         {"mapping": json.loads(config.get("category_mappings") or "{}")}),
+        ("normalize_declared_date", date_contract["column"] if date_contract else None,
+         {"format": date_contract["format"] if date_contract else None}),
+    ):
+        # Multiple declared contracts on one field need a joint output policy.
+        if not column or counts.get(column) != 1:
+            continue
+        step = {"action": action, "column": column,
+                "parameters": {"policy_version": POLICY_VERSION, **params},
+                "reason": "Explicitly configured correction; approval required"}
+        try:
+            if _rule_pairs(frame, step):
+                suggestions.append(step)
+        except (ValueError, TypeError):
+            continue
+    return suggestions
+
+
+def _preview(frame, step, limit=5):
+    edits = _rule_pairs(frame, step)
     return {
         "candidate_cells": len(edits),
         "examples": [
@@ -158,6 +254,7 @@ def _db():
     os.makedirs(storage_root(), exist_ok=True)
     connection = sqlite3.connect(os.path.join(storage_root(), "audit.sqlite3"), timeout=15)
     connection.execute("PRAGMA busy_timeout=15000")
+    connection.execute("CREATE TABLE IF NOT EXISTS review_state (run_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)")
     connection.execute("""
         CREATE TABLE IF NOT EXISTS runs (
           run_id TEXT PRIMARY KEY, session_digest TEXT NOT NULL,
@@ -203,13 +300,11 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
     allowed = []
     seen = set()
     for item in steps:
-        if item.get("action") != ALLOWED_STEP:
+        if not review_enabled() or item.get("action") not in REVIEW_ACTIONS:
             continue
         step = _canonical_step(item)
-        if step["parameters"] != {"mode": "outer_spaces", "policy_version": POLICY_VERSION}:
-            continue
         try:
-            if not _trim_pairs(frame, step["column"]):
+            if not _rule_pairs(frame, step):
                 continue
         except (ValueError, TypeError):
             continue
@@ -235,19 +330,33 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
             (run_id, record["session_digest"], source_hash, output_hash,
              POLICY_VERSION, record["created_at"], len(allowed)),
         )
-        _atomic_json(manifest_path(run_id), record)
+        connection.execute("INSERT INTO review_state VALUES (?, ?)", (run_id, json.dumps(record)))
         connection.commit()
+        # JSON is a diagnostic mirror, never authority for approvals.
+        _write_mirror(run_id, record)
     finally:
         connection.close()
     return {"token": token, "reviewable_steps": len(allowed)}
 
 
-def _read_manifest(run_id, session_id):
-    path = manifest_path(run_id)
-    if not os.path.isfile(path):
-        raise ValueError("Review run unavailable")
-    with open(path, encoding="utf-8") as handle:
-        record = json.load(handle)
+def _write_mirror(run_id, record):
+    try:
+        _atomic_json(manifest_path(run_id), record)
+    except OSError:
+        logger.warning("Review diagnostic mirror unavailable")
+
+
+def _read_manifest(run_id, session_id, connection=None):
+    owned = connection is None
+    connection = connection or _db()
+    try:
+        row = connection.execute("SELECT record_json FROM review_state WHERE run_id = ?", (_review_id(run_id),)).fetchone()
+    finally:
+        if owned:
+            connection.close()
+    if not row:
+        raise ValueError("Review run unavailable; rerun cleaning")
+    record = json.loads(row[0])
     if record.get("session_digest") != _session_digest(session_id):
         raise ValueError("Review belongs to a different browser session")
     if record.get("policy_version") != POLICY_VERSION:
@@ -255,9 +364,16 @@ def _read_manifest(run_id, session_id):
     return record
 
 
+def _require_active(record):
+    if not review_enabled():
+        raise ValueError("Approvals disabled in production until authenticated permissions are configured")
+    if datetime.now(timezone.utc) > datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds()):
+        raise ValueError("Review expired; rerun cleaning")
+
 def review_page_data(run_id, session_id, token):
     """Calculate examples fresh in-memory; no source values stored in audit."""
     record = _read_manifest(run_id, session_id)
+    _require_active(record)
     if not token or not secrets.compare_digest(
         hashlib.sha256(token.encode()).hexdigest(), record["token_hash"]
     ):
@@ -273,12 +389,13 @@ def review_page_data(run_id, session_id, token):
         if item["status"] != "pending":
             continue
         try:
-            preview = _preview(frame, item["step"]["column"])
+            preview = _preview(frame, item["step"])
         except (ValueError, TypeError):
             continue
         if preview["candidate_cells"]:
             choices.append({
                 "column": item["step"]["column"],
+                "action": item["step"]["action"],
                 "fingerprint": item["fingerprint"],
                 **preview,
             })
@@ -287,6 +404,7 @@ def review_page_data(run_id, session_id, token):
         "approved_steps": record["approved_steps"],
         "approved_cells": record["approved_cells"],
         "policy_version": POLICY_VERSION,
+        "expires_at": (datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds())).isoformat(),
     }
 
 
@@ -319,7 +437,8 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
     log_path = None
     try:
         connection.execute("BEGIN IMMEDIATE")
-        record = _read_manifest(run_id, session_id)
+        record = _read_manifest(run_id, session_id, connection)
+        _require_active(record)
         digest = hashlib.sha256((token or "").encode()).hexdigest()
         if not token or not secrets.compare_digest(digest, record["token_hash"]):
             raise ValueError("Review token expired or invalid")
@@ -329,8 +448,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         if item is None or item["status"] != "pending":
             raise ValueError("Unknown or previously approved rule")
         step = item["step"]
-        if (step["action"] != ALLOWED_STEP or
-            step["parameters"] != {"mode": "outer_spaces", "policy_version": POLICY_VERSION}):
+        if step["action"] not in REVIEW_ACTIONS:
             raise ValueError("Rule is not allowed by current policy")
         if fingerprint != bound_fingerprint(step, run_id, record["source_hash"], session_id):
             raise ValueError("Rule fingerprint mismatch")
@@ -341,7 +459,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
 
         before = load_dataset(record["output_path"]).dataframe
         column = step["column"]
-        edits = _trim_pairs(before, column)
+        edits = _rule_pairs(before, step)
         if not edits:
             raise ValueError("No eligible changes remain for this rule")
         after = before.copy()
@@ -397,9 +515,11 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         record["output_hash"] = new_hash
         next_token = secrets.token_urlsafe(32)
         record["token_hash"] = hashlib.sha256(next_token.encode()).hexdigest()
-        _atomic_json(manifest_path(run_id), record)
+        connection.execute("UPDATE review_state SET record_json = ? WHERE run_id = ?", (json.dumps(record), run_id))
         connection.commit()
+        _write_mirror(run_id, record)
         return {
+            "action": step["action"],
             "output_path": new_path,
             "changed_cells": len(edits),
             "approved_steps": record["approved_steps"],
