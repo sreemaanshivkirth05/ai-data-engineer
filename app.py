@@ -8,6 +8,9 @@ from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, UploadFile, File, Form, Request
 from engineer_runtime.cleaning_contract import build_cleaning_run_status, build_failed_cleaning_run
+from engineer_runtime.review_approvals import (
+    register_review, review_page_data, approve_trim, list_run_events, POLICY_VERSION,
+)
 from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -75,6 +78,8 @@ EMPTY_SESSION_STATE = {
     "latest_analysis_report": None,
     "latest_architecture_report": None,
     "latest_cleaning_run": None,
+    "review_run_id": None,
+    "review_token": None,
     "created_at": None,
     "updated_at": None,
 }
@@ -130,6 +135,9 @@ def load_session_state(request: Request) -> Dict[str, Any]:
     if "latest_cleaning_run" not in state:
         state["latest_cleaning_run"] = None
 
+    state.setdefault("review_run_id", None)
+    state.setdefault("review_token", None)
+
     if "created_at" not in state:
         state["created_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -160,6 +168,8 @@ def set_current_shared_dataset(request: Request, path: str, source: str) -> Dict
     state["shared_dataset"] = build_dataset_meta(path, source=source)
     if source != "cleaner_output":
         state["latest_cleaning_run"] = None
+        state["review_run_id"] = None
+        state["review_token"] = None
     save_session_state(request, state)
     return state["shared_dataset"]
 
@@ -168,6 +178,8 @@ def clear_current_shared_dataset(request: Request) -> None:
     state = load_session_state(request)
     state["shared_dataset"] = EMPTY_SHARED_DATASET.copy()
     state["latest_cleaning_run"] = None
+    state["review_run_id"] = None
+    state["review_token"] = None
     save_session_state(request, state)
 
 
@@ -792,6 +804,86 @@ async def use_cleaned_for_analysis(
 
 
 # ======================================================
+# CLEANING REVIEW / EXPLICIT APPROVAL (WHITESPACE ONLY)
+# ======================================================
+
+@app.get("/clean/review")
+async def show_cleaning_review(request: Request):
+    state = load_session_state(request)
+    run_id = state.get("review_run_id")
+    token = state.get("review_token")
+    summary = state.get("latest_cleaning_run") or {}
+    current = state.get("shared_dataset") or {}
+    if not run_id or summary.get("run_id") != run_id or not current.get("path"):
+        return PlainTextResponse("No active cleaning review in this session.", status_code=404)
+    try:
+        review = review_page_data(run_id, ensure_session_id(request), token)
+    except (ValueError, OSError, KeyError) as error:
+        return templates.TemplateResponse(
+            request, "cleaner_review.html",
+            {"request": request, "review": None, "error": str(error),
+             "shared_dataset": get_current_shared_dataset(request)},
+            status_code=409,
+        )
+    review["token"] = token
+    review["events"] = list_run_events(run_id, ensure_session_id(request))
+    return templates.TemplateResponse(
+        request, "cleaner_review.html",
+        {"request": request, "review": review, "error": None,
+         "shared_dataset": get_current_shared_dataset(request)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/clean/review/apply")
+async def approve_cleaning_review(
+    request: Request,
+    run_id: str = Form(...),
+    rule_fingerprint: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    state = load_session_state(request)
+    current = get_current_shared_dataset(request) or {}
+    summary = state.get("latest_cleaning_run") or {}
+    if (confirm != "yes" or run_id != state.get("review_run_id")
+            or run_id != summary.get("run_id")
+            or review_token != state.get("review_token")
+            or not current.get("path") or current.get("source") != "cleaner_output"):
+        return PlainTextResponse("Review approval is missing or stale.", status_code=409)
+    try:
+        result = approve_trim(
+            run_id=run_id, session_id=ensure_session_id(request),
+            token=review_token, fingerprint=rule_fingerprint,
+            current_dataset_path=current["path"],
+        )
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        return PlainTextResponse("Approval blocked: " + str(error), status_code=409)
+    # The output changed and passed round-trip validation. Update the session
+    # dataset so download/analysis and React point to the reviewed version.
+    set_current_shared_dataset(request, result["output_path"], source="cleaner_output")
+    state = load_session_state(request)
+    summary = dict(summary)
+    summary["approved_steps"] = result["approved_steps"]
+    summary["approved_cells"] = result["approved_cells"]
+    summary["reviewable_steps"] = result["pending_reviewable"]
+    summary["can_approve"] = bool(result["pending_reviewable"])
+    summary["applied_steps"] = int(summary["applied_steps"]) + 1
+    summary["review_required_steps"] = max(0, int(summary["review_required_steps"]) - 1)
+    summary["changes_applied"] = True
+    summary["status"] = "validated_pending_review" if summary["review_required_steps"] else "validated"
+    summary["headline"] = "Validated output — reviewed correction applied"
+    summary["description"] = (
+        f"{result['changed_cells']} text cells had outer spaces removed after explicit "
+        "approval. Other deferred recommendations remain unchanged."
+    )
+    state["latest_cleaning_run"] = summary
+    state["review_token"] = result["token"]
+    save_session_state(request, state)
+    return RedirectResponse("/clean/review?applied=1", status_code=303)
+
+
+# ======================================================
 # CLEANING ENDPOINTS
 # ======================================================
 
@@ -813,11 +905,24 @@ async def clean_dataset(
         )
 
         cleaned_path = result.get("cleaned_file_path")
-        if cleaned_path and os.path.exists(cleaned_path):
-            set_current_shared_dataset(request, cleaned_path, source="cleaner_output")
+        if not cleaned_path or not os.path.isfile(cleaned_path):
+            raise ValueError("Validated output is missing; review was not registered")
+        review = register_review(
+            run_id=result["cleaning_audit"]["run_id"],
+            session_id=ensure_session_id(request),
+            source_path=result["original_dataset_path"],
+            output_path=cleaned_path,
+            steps=result["reviewable_suggestions"],
+            source_hash=result["source_sha256"],
+        )
+        result["cleaning_summary"]["review_executable"] = review["reviewable_steps"] > 0
+        result["cleaning_summary"]["reviewable_steps"] = review["reviewable_steps"]
+        set_current_shared_dataset(request, cleaned_path, source="cleaner_output")
         result["cleaning_ui"] = build_cleaning_run_status(result)
         state = load_session_state(request)
         state["latest_cleaning_run"] = result["cleaning_ui"]
+        state["review_run_id"] = result["cleaning_audit"]["run_id"]
+        state["review_token"] = review["token"]
         save_session_state(request, state)
 
         return templates.TemplateResponse(
@@ -841,6 +946,8 @@ async def clean_dataset(
                 pass
         state = load_session_state(request)
         state["latest_cleaning_run"] = build_failed_cleaning_run()
+        state["review_run_id"] = None
+        state["review_token"] = None
         save_session_state(request, state)
         print("CLEANING ENDPOINT ERROR:", type(e).__name__)
         return templates.TemplateResponse(
