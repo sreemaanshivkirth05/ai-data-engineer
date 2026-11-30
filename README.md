@@ -92,6 +92,31 @@ Open http://127.0.0.1:8000. Without Ollama, set `MODEL_PROVIDER=deterministic` t
 
 For explicit Hugging Face planning, set `MODEL_PROVIDER=huggingface` and `HF_TOKEN`. That option sends sanitized column metadata to the selected remote provider. Other legacy agents may still have separate model dependencies.
 
+## Phase 1 — fail-closed cleaning safety
+
+The cleaner now enforces **source-preserving, conservative defaults**. This is the first backend safety phase, not an accuracy guarantee.
+
+- **Delimited files:** all rows must match the header width; duplicate or unnamed column labels are rejected. Leading-zero numeric strings, trailing decimal zeros, long numerics, and inexact decimal representations are read as text rather than silently normalized.
+- **JSONL:** malformed lines and non-object records reject the **entire** upload; no records are silently skipped.
+- **JSON:** files containing multiple possible record tables are rejected until the user selects a table (a table selector is planned for a later phase).
+- **Excel:** multiple sheets require explicit selection (selector not yet implemented). Identifier columns are held as strings and zero-padding supplied only by Excel cell formatting causes rejection instead of silently dropping displayed zeros.
+- **Numeric conversion:** only canonical numeric strings that can be represented without changing exact decimal value may be automatically cast. For example `10.5` and `20` can pass, whereas `00123`, `10.50`, `0.1`, scientific notation, ambiguous signs, and high-precision numerics are deferred.
+- **Protected fields:** identifier and contact columns, including camelCase names and common code/reference formats, must remain unchanged.
+- **Validation:** row count, row order, schema, protected values, missing-value state, failed steps, and unauthorized operations are checked. A failed gate raises an error **before publication**.
+- **Disk fidelity:** each pending output is loaded back from disk and checked for value loss, then atomically moved to a unique run-ID filename only after validation. Source-file SHA-256 is checked before publication.
+- **Upload failures:** FastAPI returns HTTP 422 and does not replace the active shared dataset with rejected content.
+- **Status:** `publication_status=validated_pending_review` indicates a structurally validated output with deferred transformations. This is **not** a claim that every detected issue was cleaned.
+
+Run the adversarial tests with:
+
+```bash
+python -m unittest tests.test_phase1_cleaning_safety
+```
+
+Or run the complete backend suite using the validation command below.
+
+**Deliberately not yet implemented:** Excel sheet selection, JSON table selection, executable human approvals, business-aware column contracts, exhaustive semantics for missing values, safe duplicate deletion, and an accuracy benchmark. Data values in the output should be checked against source-system documentation before using them for decisions.
+
 ## Supported data input
 
 The shared data loader supports CSV, TSV, XLSX, JSON, JSONL/NDJSON and Parquet; legacy XLS compatibility may require an additional reader. CSV and TSV explicitly preserve identifier-like text fields and literal placeholder strings such as `NULL` until policy-approved changes are made. The cleaning workflow writes the cleaned file in the source format where a writer is supported, otherwise CSV.
