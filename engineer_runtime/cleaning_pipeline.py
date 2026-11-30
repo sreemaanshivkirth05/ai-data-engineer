@@ -356,6 +356,31 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
         int(dataset_profile.get("duplicate_rows", 0)) - int(cleaned_profile.get("duplicate_rows", 0))
     )
 
+    # Execution and integrity are separate from business data quality.
+    # A safely exported dataset may have zero modifications or pending reviews.
+    actual_changes = bool(validation["changed_columns"])
+    pending_reviews = int(validation["review_required_steps"])
+    if pending_reviews and actual_changes:
+        outcome = "changes_applied_pending_review"
+    elif pending_reviews:
+        outcome = "no_changes_pending_review"
+    elif actual_changes:
+        outcome = "changes_applied"
+    else:
+        outcome = "no_changes"
+    cleaning_summary = {
+        "outcome": outcome,
+        "applied_steps": int(validation["applied_steps"]),
+        "review_required_steps": pending_reviews,
+        "failed_steps": int(validation["failed_steps"]),
+        "changed_columns": list(validation["changed_columns"]),
+        "changes_applied": actual_changes,
+        "validation_passed": bool(validation["passed"]),
+        "quality_assessed": False,
+        "quality_rating": None,
+        "review_executable": False,
+    }
+
     # ── Return full result dict ──────────────────────────────────
     # dataset_profile now contains all fields the engineer.html template
     # needs for the Dataset Intelligence section:
@@ -367,6 +392,8 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     #   columns           (list[dict])  ← kept for planner compatibility
     return {
         "status":                  "success",
+        "execution_outcome":       outcome,
+        "cleaning_summary":        cleaning_summary,
         "publication_status":      (
             "validated_pending_review" if validation["review_required_steps"]
             else "validated"
