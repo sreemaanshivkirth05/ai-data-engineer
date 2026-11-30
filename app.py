@@ -896,10 +896,30 @@ async def clean_dataset(
     business_requirements: str = Form(""),
     text_encoding: str = Form("utf-8-sig"),
     date_column: str = Form(""),
-    date_format: str = Form("")
+    date_format: str = Form(""),
+    decimal_column: str = Form(""),
+    decimal_precision: str = Form(""),
+    decimal_scale: str = Form(""),
+    category_column: str = Form(""),
+    category_allowed: str = Form(""),
+    category_mappings: str = Form(""),
+    missing_column: str = Form(""),
+    missing_placeholders: str = Form(""),
+    missing_required: bool = Form(False),
 ):
     ensure_session_id(request)
     dataset_path = None
+    contract_config = {
+        "decimal_column": decimal_column,
+        "decimal_precision": decimal_precision,
+        "decimal_scale": decimal_scale,
+        "category_column": category_column,
+        "category_allowed": category_allowed,
+        "category_mappings": category_mappings,
+        "missing_column": missing_column,
+        "missing_placeholders": missing_placeholders,
+        "missing_required": missing_required,
+    }
 
     try:
         dataset_path = save_upload_file(dataset)
@@ -910,6 +930,7 @@ async def clean_dataset(
             text_encoding=text_encoding,
             date_column=date_column,
             date_format=date_format,
+            business_contracts=contract_config,
         )
 
         cleaned_path = result.get("cleaned_file_path")
@@ -943,6 +964,7 @@ async def clean_dataset(
                 "text_encoding": text_encoding,
                 "date_column": date_column,
                 "date_format": date_format,
+                "contract_config": contract_config,
                 "shared_dataset": get_current_shared_dataset(request),
             }
         )
@@ -971,6 +993,7 @@ async def clean_dataset(
                 "text_encoding": text_encoding,
                 "date_column": date_column,
                 "date_format": date_format,
+                "contract_config": contract_config,
                 "shared_dataset": get_current_shared_dataset(request),
             },
             status_code=422,
