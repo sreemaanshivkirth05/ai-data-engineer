@@ -1,0 +1,181 @@
+"""Explicit source-data contracts. No inference, imputation or mutation.
+
+All results are counts and row positions, not raw cell values or user-supplied
+category/placeholder values. Decimal validation uses Decimal rather than float.
+"""
+import json
+import numbers
+import re
+from decimal import Decimal
+
+import pandas as pd
+
+_DECIMAL_TEXT = re.compile(r"^[+-]?[0-9]+(?:\.[0-9]+)?$")
+MAX_CONFIG_LENGTH = 16000
+MAX_ITEMS = 100
+
+
+def _parse_json(raw, label):
+    if not isinstance(raw, str) or len(raw) > MAX_CONFIG_LENGTH:
+        raise ValueError(f"{label} exceeds the supported configuration size")
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} contains a duplicate key")
+            result[key] = value
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=unique_object)
+    except (json.JSONDecodeError, RecursionError) as error:
+        raise ValueError(f"{label} must be valid JSON") from error
+
+
+def _strings(raw, label, allow_empty_list=False):
+    values = _parse_json(raw, label)
+    if (not isinstance(values, list) or len(values) > MAX_ITEMS
+            or (not values and not allow_empty_list)
+            or any(not isinstance(x, str) or len(x) > 256 for x in values)):
+        raise ValueError(f"{label} must be a JSON array of up to 100 strings")
+    if len(values) != len(set(values)):
+        raise ValueError(f"{label} contains duplicate values")
+    return set(values)
+
+
+def _field(frame, name):
+    if not name or name not in frame.columns or list(frame.columns).count(name) != 1:
+        raise ValueError("Declared contract column was not found or is ambiguous")
+    return frame[name]
+
+
+def _result(rule, title, column, checked, valid, missing, invalid_positions, **extra):
+    invalid = checked - valid
+    return {
+        "rule_id": rule, "title": title, "column": column,
+        "status": "violations" if invalid else ("valid" if checked else "no_values"),
+        "checked_rows": checked, "valid_rows": valid, "invalid_rows": invalid,
+        "missing_rows": missing, "example_invalid_rows": invalid_positions[:5],
+        "changes_applied": False, **extra,
+    }
+
+
+def _decimal(value):
+    """Only exact textual/integer/Decimal evidence; binary floats are unverified."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else None
+    if isinstance(value, numbers.Integral):
+        return Decimal(int(value))
+    if isinstance(value, str) and len(value) <= 256 and _DECIMAL_TEXT.fullmatch(value):
+        return Decimal(value)
+    return None
+
+
+def evaluate_decimal(frame, column="", precision="", scale=""):
+    if not any((column, precision, scale)):
+        return None
+    if not column or not re.fullmatch(r"[0-9]{1,2}", str(precision)) or not re.fullmatch(r"[0-9]{1,2}", str(scale)):
+        raise ValueError("Decimal contract requires a column, integer precision and scale")
+    p, s = int(precision), int(scale)
+    if not 1 <= p <= 38 or not 0 <= s <= p:
+        raise ValueError("Decimal precision must be 1–38 and scale must be 0–precision")
+    series = _field(frame, column)
+    checked = valid = missing = unverified = 0
+    invalid = []
+    for row, value in enumerate(series, 1):
+        if pd.isna(value):
+            missing += 1
+            continue
+        checked += 1
+        exact = _decimal(value)
+        # Enforce declared scale without quantization or rounding. Trailing
+        # decimal zeros count towards scale, matching a strict source contract.
+        fits = False
+        if exact is not None:
+            fractional = max(0, -exact.as_tuple().exponent)
+            integer = max(0, exact.adjusted() + 1) if exact else 0
+            fits = fractional <= s and integer <= p - s
+        elif isinstance(value, numbers.Real):
+            unverified += 1
+        if fits:
+            valid += 1
+        elif len(invalid) < 5:
+            invalid.append(row)
+    return _result("decimal-v1", "Exact decimal check", column, checked, valid, missing, invalid,
+                   detail=f"DECIMAL({p},{s}); no rounding or float conversion",
+                   unverified_numeric_rows=unverified, candidate_rows=0,
+                   precision=p, scale=s)
+
+
+def evaluate_category(frame, column="", allowed_json="", mappings_json=""):
+    if not any((column, allowed_json, mappings_json)):
+        return None
+    if not column or not allowed_json:
+        raise ValueError("Category contract requires a column and allowed values")
+    series = _field(frame, column)
+    allowed = _strings(allowed_json, "Allowed categories")
+    mappings = _parse_json(mappings_json or "{}", "Category mappings")
+    if (not isinstance(mappings, dict) or len(mappings) > MAX_ITEMS
+            or any(not isinstance(k, str) or len(k) > 256
+                   or not isinstance(v, str) or v not in allowed
+                   or k in allowed for k, v in mappings.items())):
+        raise ValueError("Mappings must map non-allowed strings directly to an allowed category")
+    checked = valid = missing = candidates = 0
+    invalid = []
+    for row, value in enumerate(series, 1):
+        if pd.isna(value):
+            missing += 1
+            continue
+        checked += 1
+        if isinstance(value, str) and value in allowed:
+            valid += 1
+        else:
+            if isinstance(value, str) and value in mappings:
+                candidates += 1
+            if len(invalid) < 5:
+                invalid.append(row)
+    return _result("category-v1", "Category allowlist check", column, checked, valid, missing, invalid,
+                   detail=f"{len(allowed)} allowed categories; {len(mappings)} explicit mappings (preview only)",
+                   candidate_rows=candidates)
+
+
+def evaluate_missing(frame, column="", placeholders_json="", required=False):
+    if not any((column, placeholders_json, required)):
+        return None
+    if not column:
+        raise ValueError("Missing-value contract requires a column")
+    series = _field(frame, column)
+    tokens = _strings(placeholders_json or "[]", "Missing placeholders", allow_empty_list=True)
+    nulls = placeholders = blanks = valid = 0
+    invalid = []
+    for row, value in enumerate(series, 1):
+        is_null = bool(pd.isna(value))
+        is_placeholder = not is_null and isinstance(value, str) and value in tokens
+        is_blank = not is_null and isinstance(value, str) and not value.strip()
+        nulls += int(is_null)
+        placeholders += int(is_placeholder)
+        blanks += int(is_blank and not is_placeholder)
+        # Nulls and exact declared tokens are missing; undeclared blanks
+        # stay literal data. Requiredness is an explicit business decision.
+        if required and (is_null or is_placeholder):
+            if len(invalid) < 5:
+                invalid.append(row)
+        else:
+            valid += 1
+    return _result("missing-v1", "Missing-value policy check", column, len(series), valid, nulls, invalid,
+                   detail="Required values" if required else "Missing values permitted",
+                   candidate_rows=placeholders, placeholder_rows=placeholders,
+                   undeclared_blank_rows=blanks, required=bool(required))
+
+
+def evaluate_business_contracts(frame, config=None):
+    """Validate optional contracts; configuration is never sent to an AI."""
+    config = config or {}
+    if not isinstance(config, dict):
+        raise ValueError("Business contract configuration must be an object")
+    return [item for item in (
+        evaluate_decimal(frame, config.get("decimal_column", ""), config.get("decimal_precision", ""), config.get("decimal_scale", "")),
+        evaluate_category(frame, config.get("category_column", ""), config.get("category_allowed", ""), config.get("category_mappings", "")),
+        evaluate_missing(frame, config.get("missing_column", ""), config.get("missing_placeholders", ""), config.get("missing_required", False)),
+    ) if item is not None]
