@@ -15,6 +15,40 @@ This is an upgrade of an existing FastAPI / Jinja application. The interface pro
 
 The Data Quality Studio assesses likely identifiers, ambiguous dates, booleans, email formats, blank text, numeric values and missing fields. It preserves original data when an operation requires review. **The review screen is informational: manual approval execution is not yet available.**
 
+## New React Studio dashboard (enterprise dark UI)
+
+The supplied 21st.dev-inspired App1 component has been adapted into `frontend/src/components/ui/app-1.tsx`. The original paste referred to an `app-1-sidebar` and `app-1-data` module that were not included, so this repository implements those dependencies, backed by real session metadata.
+
+The new frontend is **Vite + React + TypeScript + Tailwind CSS**, with shadcn-compatible `components.json`, standard `src/components/ui/` primitives, and reusable sidebar/layout helpers.
+
+The dashboard includes live row/column counts, missing-value profiling, duplicates, dataset metadata, real report availability, filtering, responsive sidebar, and direct links to the existing Cleaner, Analyst and Architect modules. Empty accounts show honest empty states, not invented project statistics.
+
+### Run the React UI in development
+
+Start the FastAPI backend at port 8000 using the instructions below, then run:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open **http://localhost:5173/studio/**. Vite proxies `/api` to FastAPI. Links to legacy workspaces use `http://localhost:8000` unless `VITE_BACKEND_ORIGIN` is set to a different backend origin.
+
+### Run the integrated frontend from FastAPI
+
+```bash
+cd frontend
+npm install
+npm run build
+cd ..
+uvicorn app:app --reload
+```
+
+Open **http://localhost:8000/studio/**. The compiled `frontend/dist` bundle is served by FastAPI; it is intentionally not committed to Git. Without a build, this route returns an explanatory 503 response. The existing FastAPI/Jinja workspaces remain available at their original routes.
+
+See `frontend/components.json` for the shadcn aliases and `frontend/src/index.css` for styles. To add components, run `npx shadcn@latest add COMPONENT` from the `frontend` directory. The standard `src/components/ui` location is important because imports use `@/components/ui/*` and the component registry expects that alias.
+
 ## Quick start
 
 Requires Python 3.11 and optional Ollama for locally hosted planning.
