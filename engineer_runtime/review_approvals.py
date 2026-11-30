@@ -105,8 +105,12 @@ def _trim_pairs(frame, column):
             continue
         if not isinstance(original, str):
             raise ValueError("Mixed-type columns require an explicit contract")
+        # All-whitespace text (including spaces around tabs/newlines) is an
+        # ambiguous placeholder, not a safe formatting correction.
+        if original.strip() == "":
+            continue
         new = original.strip(" ")
-        if new == original or new == "":
+        if new == original or new.strip() == "":
             continue   # Empty/whitespace-only values need a distinct rule.
         if new.startswith(FORMULA_PREFIXES):
             raise ValueError("Potential spreadsheet formulas cannot be exposed by trimming")
