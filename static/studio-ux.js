@@ -25,7 +25,7 @@
         }
       });
       window.addEventListener('resize', () => {
-        if (window.innerWidth > 860 && document.body.classList.contains('nav-open')) setOpen(false);
+        if (window.innerWidth >= 1024 && document.body.classList.contains('nav-open')) setOpen(false);
       });
     }
 
