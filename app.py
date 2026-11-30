@@ -547,6 +547,7 @@ async def engineer_page(request: Request):
         {
             "request": request,
             "result": None,
+            "session_cleaning_summary": load_session_state(request).get("latest_cleaning_run"),
             "shared_dataset": get_current_shared_dataset(request),
         }
     )
@@ -561,6 +562,7 @@ async def clean_page(request: Request):
         {
             "request": request,
             "result": None,
+            "session_cleaning_summary": load_session_state(request).get("latest_cleaning_run"),
             "business_requirements": "",
             "shared_dataset": get_current_shared_dataset(request),
         }
