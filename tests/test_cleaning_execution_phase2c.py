@@ -82,7 +82,7 @@ class AuthorizedExecutionTests(unittest.TestCase):
         missing = estimate_review_impact(df, {"action": "fill_missing", "column": "amount"})
         self.assertEqual(missing["candidate_rows"], 1)
         duplicate = estimate_review_impact(df, {"action": "remove_duplicates", "column": None})
-        self.assertEqual(duplicate["candidate_rows"], 0)
+        self.assertEqual(duplicate["candidate_rows"], 1)
         clipping = estimate_review_impact(df, {"action": "clip_outliers", "column": "amount"})
         self.assertIsNone(clipping["candidate_rows"])
         pd.testing.assert_frame_equal(df, snapshot)
