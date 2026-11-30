@@ -75,6 +75,24 @@ class ColumnClassificationTests(unittest.TestCase):
         })
         self.assertFalse(allowed)
 
+    def test_parseable_category_codes_are_not_automatically_cast(self):
+        frame = pd.DataFrame({"country_code": ["1", "2"], "status": ["1", "2"]})
+        for column in frame.columns:
+            allowed, reason = assess_step(frame, {
+                "action": "cast_type", "column": column,
+                "parameters": {"target_type": "number"}
+            })
+            self.assertFalse(allowed, column)
+            self.assertIn("Categorical", reason)
+
+    def test_decimal_prices_still_wait_for_exact_decimal_contract(self):
+        frame = pd.DataFrame({"price": ["19.99", "12.50"]})
+        allowed, _ = assess_step(frame, {
+            "action": "cast_type", "column": "price",
+            "parameters": {"target_type": "number"}
+        })
+        self.assertFalse(allowed)
+
     def test_date_range_not_guessed_for_ambiguous_dates(self):
         df = pd.DataFrame({"event_date": ["01/02/2026", "02/03/2026"]})
         profile = DatasetProfilerAgent(df=df).run()["profile"]
