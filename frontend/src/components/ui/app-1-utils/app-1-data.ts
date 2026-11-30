@@ -37,6 +37,7 @@ export async function fetchStudioOverview(signal?: AbortSignal): Promise<StudioO
 }
 
 export function workspaceHref(route: string): string {
+  if (route.startsWith("/studio")) return route;
   const origin: string = import.meta.env.VITE_BACKEND_ORIGIN || (import.meta.env.DEV ? "http://localhost:8000" : "");
   return origin + route;
 }
