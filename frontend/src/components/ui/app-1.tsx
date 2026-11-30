@@ -157,11 +157,20 @@ export function App1() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-[#9baabc]">
                   {overview.latest_cleaning_run.converted_cells ?? 0} values safely converted ·
-                  File integrity verified independently · Business quality not rated.
+                  {overview.latest_cleaning_run.approved_cells ?? 0} explicitly reviewed text edits ·
+                  Business quality not rated.
                 </p>
-                <a href={workspaceHref("/clean")} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#91befa] hover:text-[#dceaff]">
-                  Open Data Cleaner <ArrowRight size={13} aria-hidden="true"/>
-                </a>
+                <div className="flex flex-wrap items-center gap-3">
+                  {overview.latest_cleaning_run.can_approve && (
+                    <a href={workspaceHref("/clean/review")} className="inline-flex items-center gap-1.5 rounded-md border border-[#365b91] bg-[#243e61] px-3 py-2 text-xs font-semibold text-[#d9e9ff] hover:bg-[#304e74]">
+                      Review {overview.latest_cleaning_run.reviewable_steps ?? 0} eligible rule(s)
+                      <ArrowRight size={13} aria-hidden="true"/>
+                    </a>
+                  )}
+                  <a href={workspaceHref("/clean")} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#91befa] hover:text-[#dceaff]">
+                    Open Data Cleaner <ArrowRight size={13} aria-hidden="true"/>
+                  </a>
+                </div>
               </div>
             </CardContent>
           </Card>
