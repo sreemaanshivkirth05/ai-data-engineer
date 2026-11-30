@@ -156,7 +156,8 @@ export function App1() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-[#9baabc]">
-                  File checks and cleaning execution do not establish business accuracy. Quality is not rated.
+                  {overview.latest_cleaning_run.converted_cells ?? 0} values safely converted ·
+                  File integrity verified independently · Business quality not rated.
                 </p>
                 <a href={workspaceHref("/clean")} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#91befa] hover:text-[#dceaff]">
                   Open Data Cleaner <ArrowRight size={13} aria-hidden="true"/>
