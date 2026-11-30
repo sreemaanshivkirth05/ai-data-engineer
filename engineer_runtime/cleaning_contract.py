@@ -6,7 +6,7 @@ Never serialize the full dataset, preview values or planner prompt into session.
 """
 from datetime import datetime, timezone
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 def build_cleaning_run_status(result):
     """Create a stable public view of the latest successful cleaning attempt."""
@@ -31,7 +31,7 @@ def build_cleaning_run_status(result):
     elif pending:
         status, headline, detail = (
             "validated_pending_review", "Validated output — no changes applied",
-            "All suggested modifications remain deferred until a safe approval workflow is available."
+            "Proposed changes remain deferred. A limited whitespace review can be approved separately where offered."
         )
     elif changes:
         status, headline, detail = (
@@ -60,13 +60,17 @@ def build_cleaning_run_status(result):
         "converted_cells": int(summary.get("converted_cells", 0)),
         "execution_engine": str(summary.get("execution_engine") or "safe-cast-v1"),
         "review_required_steps": pending,
+        "reviewable_steps": int(summary.get("reviewable_steps", 0)),
+        "approved_steps": 0,
+        "approved_cells": 0,
+        "policy_version": "review-whitespace-v1",
         "failed_steps": failed,
         "changes_applied": changes,
         "source_issue_count": observed,
         "planner_issue_count": len(plan.get("issues") or []),
         "quality_assessed": False,
         "business_quality": "not_assessed",
-        "can_approve": False,
+        "can_approve": bool(summary.get("review_executable", False)),
         "validation_passed": integrity,
         "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -91,6 +95,10 @@ def build_failed_cleaning_run():
         "quality_assessed": False,
         "business_quality": "not_assessed",
         "can_approve": False,
+        "reviewable_steps": 0,
+        "approved_steps": 0,
+        "approved_cells": 0,
+        "policy_version": "review-whitespace-v1",
         "validation_passed": False,
         "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
