@@ -11,42 +11,52 @@ import re
 import pandas as pd
 
 
+# Only identity-bearing field names are protected by default. Business measures
+# such as account_balance, country_code and key_metric must remain eligible for
+# non-destructive analysis rather than being mistaken for personal identifiers.
 PROTECTED_TOKENS = {
-    "id", "uuid", "guid", "key", "zip", "zipcode", "postal", "postcode",
-    "ssn", "iban", "account", "sku", "code", "phone", "passport", "vin",
-    "serial", "tracking", "reference", "ref", "email", "e-mail", "barcode",
+    "id", "uuid", "guid", "zip", "zipcode", "postal", "postcode",
+    "ssn", "iban", "sku", "phone", "passport", "vin",
+    "serial", "tracking", "email", "barcode", "dob", "address",
+    "birthdate",
 }
 PROTECTED_PHRASES = {
     ("invoice", "number"), ("order", "number"), ("customer", "number"),
     ("transaction", "number"), ("row", "number"), ("part", "number"),
+    ("account", "number"), ("account", "ref"), ("account", "key"),
+    ("customer", "key"), ("order", "key"),
     ("first", "name"), ("last", "name"), ("full", "name"),
+    ("person", "name"), ("customer", "name"), ("contact", "name"),
+    ("employee", "name"), ("date", "birth"), ("birth", "date"),
 }
+STANDALONE_PROTECTED = {"name", "code", "key", "ref", "reference", "account"}
 SUPPORTED_ACTIONS = {
     "replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
     "standardize_date", "remove_duplicates", "clip_outliers",
 }
-# Canonical decimal: no whitespace, thousand separators, exponent, leading
-# zeros, or trailing decimal zeros. Those formats may carry business meaning.
-_CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
+_CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]*[1-9])?$")
 
 
-def _name_tokens(column):
+def column_tokens(column):
+    """Return whole, lowercase tokens for snake, spaced and camelCase names."""
     name = str(column).strip()
-    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
-    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\\1_\\2", name)
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\\1_\\2", name)
     return tuple(filter(None, re.split(r"[^a-z0-9]+", name.lower())))
 
 
 def is_identifier(column, series=None):
-    """Recognize explicit field names without substring false positives."""
-    tokens = _name_tokens(column)
-    token_set = set(tokens)
-    if token_set & PROTECTED_TOKENS:
+    """Protect identity/contact columns without broad token false positives."""
+    tokens = column_tokens(column)
+    items = set(tokens)
+    if not items:
+        return False
+    if items & PROTECTED_TOKENS or (len(tokens) == 1 and tokens[0] in STANDALONE_PROTECTED):
         return True
-    if any(all(term in token_set for term in phrase) for phrase in PROTECTED_PHRASES):
+    if any(set(phrase).issubset(items) for phrase in PROTECTED_PHRASES):
         return True
-    # Identifier semantics must be based on a declared column name/contract:
-    # a high uniqueness ratio alone is not reliable evidence.
+    if "name" in items and (items & {"person", "employee", "customer", "contact", "first", "last", "full"}):
+        return True
     return False
 
 
