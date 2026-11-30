@@ -167,5 +167,40 @@ class PublicationGateTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8").splitlines()[1], "001,10")
 
 
+    def test_invalid_upload_does_not_replace_active_session_dataset(self):
+        from fastapi.testclient import TestClient
+        from app import app
+        client = TestClient(app)
+        initial = client.get("/api/studio/overview").json()["dataset"]
+        result = client.post(
+            "/clean",
+            files={"dataset": ("broken.jsonl", b'{"id":"001"}\nnot-json\n', "application/json")},
+            data={"business_requirements": ""}
+        )
+        self.assertEqual(result.status_code, 422)
+        self.assertIn("Invalid JSONL", result.text)
+        self.assertEqual(client.get("/api/studio/overview").json()["dataset"], initial)
+
+    def test_serialized_corruption_prevents_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "phase1_corrupt_source.csv"
+            path.write_text("customer_id,amount\n001,10\n002,20\n", encoding="utf-8")
+            outputs = Path("outputs/cleaner/cleaned_files")
+            original_files = set(outputs.glob("cleaned_phase1_corrupt_source_*.csv"))
+            def corrupt_save(df, destination):
+                tampered = df.copy()
+                tampered.loc[0, "customer_id"] = "999"
+                tampered.to_csv(destination, index=False)
+                return destination
+            with patch("engineer_runtime.cleaning_pipeline.save_dataframe", side_effect=corrupt_save):
+                with self.assertRaisesRegex(ValueError, "round-trip fidelity"):
+                    run_cleaning_pipeline(str(path))
+            self.assertEqual(
+                set(outputs.glob("cleaned_phase1_corrupt_source_*.csv")),
+                original_files
+            )
+
+
+
 if __name__ == "__main__":
     unittest.main()
