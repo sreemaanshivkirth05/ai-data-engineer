@@ -34,14 +34,14 @@ SUPPORTED_ACTIONS = {
     "replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
     "standardize_date", "remove_duplicates", "clip_outliers",
 }
-_CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]*[1-9])?$")
+_CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
 
 
 def column_tokens(column):
     """Return whole, lowercase tokens for snake, spaced and camelCase names."""
     name = str(column).strip()
-    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\\1_\\2", name)
-    name = re.sub(r"([a-z0-9])([A-Z])", r"\\1_\\2", name)
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
     return tuple(filter(None, re.split(r"[^a-z0-9]+", name.lower())))
 
 
