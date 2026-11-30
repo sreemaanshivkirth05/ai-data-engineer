@@ -161,11 +161,23 @@ export function App1() {
                   </p>
                 </div>
               )}
+              {overview.latest_cleaning_run.planner_status && (
+                <div role="status" className="rounded-md border border-[#303846] bg-[#161e29] px-3 py-2.5 text-xs text-[#b2bfd0]">
+                  <p className="font-semibold text-[#edf2fa]">Planner: {overview.latest_cleaning_run.planner_status.mode === "ai" ? "AI recommendations" : "Deterministic rules"}</p>
+                  <p className="mt-1">{overview.latest_cleaning_run.planner_status.requested_ai
+                    ? overview.latest_cleaning_run.planner_status.mode === "ai" ? "Metadata-only AI request." : "Configured AI unavailable or invalid; deterministic fallback used."
+                    : "No AI request made."}</p>
+                  {!!(overview.latest_cleaning_run.planner_status.omitted_steps + overview.latest_cleaning_run.planner_status.omitted_issues + overview.latest_cleaning_run.planner_status.omitted_checks) &&
+                    <p className="mt-1">Plan limit: {overview.latest_cleaning_run.planner_status.omitted_steps} steps, {overview.latest_cleaning_run.planner_status.omitted_issues} issues and {overview.latest_cleaning_run.planner_status.omitted_checks} checks omitted.</p>}
+                </div>
+              )}
               {(overview.latest_cleaning_run.business_contracts ?? []).map(check => (
                 <div key={check.rule_id} className="rounded-md border border-[#303846] bg-[#161e29] px-3 py-2.5 text-xs text-[#b2bfd0]" role="status">
                   <p className="font-semibold text-[#edf2fa]">{check.title}: {check.column}</p>
                   <p className="mt-1">{check.detail}</p>
-                  <p className="mt-1">{check.valid_rows} conforming · {check.invalid_rows} violations · {check.missing_rows} actual nulls</p>
+                  <p className="mt-1">{check.valid_rows} conforming · {check.invalid_rows} violations · {check.missing_rows} {check.rule_id === "business-key-v1" ? "rows with missing key components" : "actual nulls"}</p>
+                  {check.duplicate_groups !== undefined && <p className="mt-1">{check.duplicate_groups} repeated key groups · {check.duplicate_key_rows} participating rows · {check.extra_occurrences} additional occurrences. No rows removed.</p>}
+                  {check.below_minimum !== undefined && <p className="mt-1">{check.below_minimum} below minimum · {check.above_maximum} above maximum · {check.unparseable_rows} nonnumeric or unverifiable. No clipping.</p>}
                   {!!check.candidate_rows && <p className="mt-1">{check.candidate_rows} candidates (preview only)</p>}
                   {check.placeholder_rows !== undefined && <p className="mt-1">{check.placeholder_rows} declared placeholders · {check.undeclared_blank_rows ?? 0} undeclared blanks</p>}
                   <p className="mt-1">{check.status === "violations" ? "Rule violations detected." : check.status === "no_values" ? "No populated values to check." : "Declared check passed."} No declared-rule corrections applied.</p>
