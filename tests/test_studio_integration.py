@@ -68,6 +68,28 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.assertIn("/download-cleaned-dataset", response.text)
         self.assertEqual(self.client.get("/download-cleaned-dataset").status_code, 200)
 
+    def test_react_studio_overview_contract(self):
+        initial = self.client.get("/api/studio/overview")
+        self.assertEqual(initial.status_code, 200)
+        self.assertEqual(initial.json()["missing_by_column"], [])
+        self.assertIsNone(initial.json()["dataset"])
+        self.assertEqual(initial.headers.get("cache-control"), "no-store")
+
+        payload = b"customer_id,amount,region\n001,10,North\n002,20,South\n"
+        response = self.client.post(
+            "/clean", files={"dataset": ("sample.csv", payload, "text/csv")},
+            data={"business_requirements": "Preserve identifiers"}
+        )
+        self.assertEqual(response.status_code, 200)
+        summary = self.client.get("/api/studio/overview")
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.json()["dataset"]["rows"], 2)
+        self.assertEqual(summary.json()["dataset"]["columns"], 3)
+        self.assertEqual(summary.json()["dataset"]["duplicate_rows"], 0)
+        self.assertEqual(summary.json()["dataset"]["missing_pct"], 0.0)
+        self.assertFalse("preview_before" in summary.json())
+        self.assertEqual(self.client.get("/studio", follow_redirects=False).status_code, 307)
+
     def test_no_provider_credentials_required(self):
         planner = CleaningPlannerAgent()
         self.assertIsNone(planner.llm)
