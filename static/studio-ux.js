@@ -1,28 +1,32 @@
-/* Progressive enhancements for the existing Jinja workspace; no framework dependency. */
+/* Unified Jinja Studio navigation and accessible request feedback. */
 (function () {
   function init() {
-    const themeStylesheet = document.querySelector('link[href="/static/studio.css"]');
-    const toolbar = document.querySelector('.topbar-right');
-    if (themeStylesheet && toolbar) {
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'top-chip studio-theme-toggle';
-      const readPreference = () => {
-        try { return localStorage.getItem('studio-theme') || 'dark'; }
-        catch (_) { return 'dark'; }
+    // One shared navigation interaction across Cleaner, Analyst, Architect and reports.
+    const toggle = document.getElementById('studioNavToggle');
+    const overlay = document.getElementById('studioMobileOverlay');
+    const sidebar = document.getElementById('studioSideNav');
+    if (toggle && overlay && sidebar) {
+      const setOpen = (open, restoreFocus = false) => {
+        document.body.classList.toggle('nav-open', open);
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+        overlay.hidden = !open;
+        if (open) sidebar.querySelector('a.nav-item')?.focus();
+        else if (restoreFocus) toggle.focus();
       };
-      const applyTheme = (theme) => {
-        const light = theme === 'light';
-        themeStylesheet.disabled = light;
-        toggle.textContent = light ? '☾ Dark mode' : '☼ Light mode';
-        toggle.setAttribute('aria-label', light ? 'Switch to dark mode' : 'Switch to light mode');
-        toggle.setAttribute('aria-pressed', String(!light));
-        document.documentElement.style.colorScheme = light ? 'light' : 'dark';
-        try { localStorage.setItem('studio-theme', theme); } catch (_) {}
-      };
-      toggle.addEventListener('click', () => applyTheme(themeStylesheet.disabled ? 'dark' : 'light'));
-      toolbar.appendChild(toggle);
-      applyTheme(readPreference());
+      toggle.addEventListener('click', () => setOpen(!document.body.classList.contains('nav-open')));
+      overlay.addEventListener('click', () => setOpen(false, true));
+      sidebar.addEventListener('click', (event) => {
+        if (event.target.closest('a.nav-item')) setOpen(false);
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && document.body.classList.contains('nav-open')) {
+          setOpen(false, true);
+        }
+      });
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 860 && document.body.classList.contains('nav-open')) setOpen(false);
+      });
     }
 
     const workspaceActions = ['/clean', '/analyze', '/design', '/run-full-system'];
