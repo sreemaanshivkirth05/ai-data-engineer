@@ -32,6 +32,15 @@ def estimate_review_impact(frame: pd.DataFrame, step: dict[str, Any]) -> dict[st
     """Expose grounded candidate counts without guessing business intent."""
     action = step.get("action")
     column = step.get("column")
+    if action == "trim_whitespace":
+        # Lazy import keeps the isolated automatic executor independent of the
+        # reviewed mutation/audit module until an explicit review is requested.
+        from engineer_runtime.review_approvals import _trim_pairs
+        try:
+            count = len(_trim_pairs(frame, column))
+            return {"candidate_rows": count, "basis": "Outer-space edits; not applied"}
+        except (ValueError, TypeError):
+            return {"candidate_rows": None, "basis": "Rule requires a sensitive-field review"}
     if action == "remove_duplicates":
         try:
             count = _observed_duplicate_count(frame)
