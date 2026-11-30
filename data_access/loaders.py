@@ -87,8 +87,11 @@ def _check_column_labels(labels) -> None:
     text_labels = [str(x) for x in labels]
     if any(x.strip() == "" or x.lower().startswith("unnamed:") for x in text_labels):
         raise ValueError("Dataset contains an empty or unnamed column label.")
-    if len(set(text_labels)) != len(text_labels):
-        raise ValueError("Duplicate column labels require explicit resolution.")
+    # Avoid ambiguity in case-insensitive consumers or names differing only
+    # by whitespace while retaining the original header spelling.
+    normalized = [x.strip().casefold() for x in text_labels]
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("Duplicate or case-ambiguous column labels require resolution.")
 
 
 _NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
@@ -97,6 +100,8 @@ _CANONICAL_LEXEME = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
 
 def _must_preserve_numeric_text(value: str) -> bool:
     """Detect values whose original lexical/decimal precision matters."""
+    if value.strip().lower() in {"nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}:
+        return True
     if not value or not _NUMERIC_LEXEME.fullmatch(value.strip()):
         return False
     if value != value.strip() or not _CANONICAL_LEXEME.fullmatch(value):
