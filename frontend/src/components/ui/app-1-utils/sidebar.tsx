@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode, type HTMLAttributes } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode, type HTMLAttributes, type ComponentProps } from "react";
 import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -24,7 +24,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   </Context.Provider>;
 }
 
-export function SidebarTrigger({ className, ...props }: Omit<React.ComponentProps<typeof Button>, "onClick">) {
+export function SidebarTrigger({ className, ...props }: Omit<ComponentProps<typeof Button>, "onClick">) {
   const { setOpen } = useStudioSidebar();
   return <Button size="icon" variant="ghost" className={cn("lg:hidden", className)}
     onClick={() => setOpen(true)} aria-label="Open navigation" {...props}><Menu className="size-5"/></Button>;
