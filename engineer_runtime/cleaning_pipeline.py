@@ -17,6 +17,7 @@ from data_access.loaders import load_dataset, save_dataframe
 from engineer_runtime.output_safety import spreadsheet_formula_columns
 from engineer_runtime.column_semantics import classify_column
 from engineer_runtime.sensitive_data import has_sensitive_text
+from engineer_runtime.date_contracts import evaluate_date_contract
 
 
 def preview_records(df: pd.DataFrame):
@@ -149,7 +150,7 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
                 )
 
 
-def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig"):
+def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig", date_column: str = "", date_format: str = ""):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
@@ -160,6 +161,8 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     # Replace obvious placeholder strings with NaN before profiling
     # Preserve source values: placeholder detection is advisory, not an irreversible edit.
     working_df = raw_df.copy()
+    # An explicit source contract reports violations but NEVER mutates data.
+    date_contract = evaluate_date_contract(working_df, date_column, date_format)
     quality_diagnostics = diagnose_dataframe(working_df)
 
     # ── Profile the working (pre-clean) dataframe ────────────────
@@ -270,6 +273,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "changed_columns": list(validation["changed_columns"]),
         "changes_applied": actual_changes,
         "validation_passed": bool(validation["passed"]),
+        "date_contract": date_contract,
         "quality_assessed": False,
         "quality_rating": None,
         "review_executable": False,
@@ -296,6 +300,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "original_dataset_path":  dataset_path,
         "dataset_profile":         dataset_profile,
         "quality_diagnostics":     quality_diagnostics,
+        "date_contract":           date_contract,
         "source_warnings":         dataset_bundle.warnings,
         "output_format":          result_ext.lstrip("."),
         "text_encoding":          text_encoding,
