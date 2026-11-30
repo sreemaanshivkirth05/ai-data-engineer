@@ -34,12 +34,30 @@ export type BusinessContractResult = {
   invalid_rows: number;
   missing_rows: number;
   candidate_rows: number;
+  columns?: string[];
+  duplicate_groups?: number;
+  duplicate_key_rows?: number;
+  extra_occurrences?: number;
+  below_minimum?: number;
+  above_maximum?: number;
+  unparseable_rows?: number;
   placeholder_rows?: number;
   undeclared_blank_rows?: number;
   unverified_numeric_rows?: number;
   example_candidate_rows?: number[];
   example_invalid_rows: number[];
   changes_applied: false;
+};
+
+export type CleanerPlannerStatus = {
+  mode: "ai" | "deterministic";
+  requested_ai: boolean;
+  provider: string;
+  reason: string;
+  omitted_steps: number;
+  omitted_issues: number;
+  omitted_checks: number;
+  metadata_only: boolean;
 };
 
 export type CleaningRunStatus = {
@@ -65,6 +83,7 @@ export type CleaningRunStatus = {
   changes_applied: boolean;
   source_issue_count: number;
   planner_issue_count: number;
+  planner_status?: CleanerPlannerStatus | null;
   quality_assessed: boolean;
   business_quality: "not_assessed";
   can_approve: boolean;
