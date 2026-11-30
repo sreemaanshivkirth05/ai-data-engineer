@@ -41,6 +41,7 @@ class CleaningPlannerAgent:
     def __init__(self, allow_ai=False):
         self.provider = os.getenv("MODEL_PROVIDER", "ollama").lower().strip()
         self.allow_ai = bool(allow_ai)
+        self.llm = None  # Lazy initialization: no credentials/network needed by default.
 
     def run(self, dataset_profile, business_requirements=""):
         # Free-text requirements and raw sample values never leave this planner.
@@ -49,14 +50,14 @@ class CleaningPlannerAgent:
         if self.allow_ai:
             if self.provider in {"ollama", "huggingface"}:
                 try:
-                    client = HuggingFaceClient() if self.provider == "huggingface" else OllamaClient()
+                    self.llm = HuggingFaceClient() if self.provider == "huggingface" else OllamaClient()
                     prompt = self._build_prompt(dataset_profile, business_requirements)
-                    response = self._clean_response(client.generate(prompt, max_tokens=1800))
+                    response = self._clean_response(self.llm.generate(prompt, max_tokens=1800))
                     plan = json.loads(response, object_pairs_hook=_unique_object,
                                       parse_constant=_reject_constant)
                     result = self._validate_plan(plan, dataset_profile)
                     return self._annotate(result, "ai", "model_plan_validated")
-                except (Exception,) as exc:
+                except Exception as exc:
                     # Never emit raw provider responses, prompts or error messages.
                     logger.warning("Cleaning planner fallback: %s", type(exc).__name__)
                     reason = "provider_or_response_error"
@@ -90,7 +91,7 @@ class CleaningPlannerAgent:
             if not isinstance(name, str) or len(name) > 256:
                 raise ValueError("Column name exceeds AI metadata budget")
             columns.append({key: col.get(key) for key in
-                            ("name", "dtype", "semantic_type", "null_count", "unique_count")})
+                            ("name", "dtype", "semantic_type", "null_count", "unique_count", "placeholder_candidate_count")})
         safe = {"row_count": dataset_profile.get("row_count"),
                 "duplicate_rows": dataset_profile.get("duplicate_rows"),
                 "columns": columns}
