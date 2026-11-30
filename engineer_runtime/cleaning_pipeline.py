@@ -14,12 +14,18 @@ from engineer_runtime.authorized_execution import (
 from engineer_runtime.data_quality import diagnose_dataframe
 from engineer_runtime.cleaning_review import preview_plan, validate_result, audit_record
 from data_access.loaders import load_dataset, save_dataframe
+from engineer_runtime.output_safety import spreadsheet_formula_columns
+from engineer_runtime.column_semantics import classify_column
 
 
 def preview_records(df: pd.DataFrame):
-    """Render a small null-safe preview without coercing numeric columns."""
+    """Show a small preview, withholding columns with sensitive values or names."""
     sample = df.head(10).copy().astype(object)
     sample = sample.where(pd.notna(sample), "")
+    for column in df.columns:
+        classification = classify_column(column, df[column])
+        if classification["possible_pii"] or classification["protected"]:
+            sample[column] = "[redacted]"
     return sample.to_dict(orient="records")
 
 
@@ -138,12 +144,12 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
                 )
 
 
-def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
+def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig"):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
     source_digest = source_sha256(dataset_path)
-    dataset_bundle = load_dataset(dataset_path)
+    dataset_bundle = load_dataset(dataset_path, text_encoding=text_encoding)
     raw_df = dataset_bundle.dataframe
 
     # Replace obvious placeholder strings with NaN before profiling
@@ -188,6 +194,16 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     base_name = os.path.splitext(os.path.basename(dataset_path))[0]
     source_ext = os.path.splitext(dataset_path)[1].lower()
     result_ext = source_ext if source_ext in {".csv", ".xlsx", ".json", ".jsonl", ".parquet"} else ".csv"
+    # Never export potentially executable spreadsheet formula strings as CSV
+    # or Excel. Parquet retains exact source text without turning it into a
+    # live spreadsheet expression.
+    risky_columns = spreadsheet_formula_columns(cleaned_df)
+    if result_ext in {".csv", ".xlsx"} and risky_columns:
+        result_ext = ".parquet"
+        dataset_bundle.warnings.append(
+            "Spreadsheet-formula-like text detected. Exported as Parquet for "
+            "safety without changing the source values."
+        )
     run_id = audit["run_id"]
     output_path = os.path.join(
         "outputs/cleaner/cleaned_files",
@@ -276,6 +292,9 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
         "dataset_profile":         dataset_profile,
         "quality_diagnostics":     quality_diagnostics,
         "source_warnings":         dataset_bundle.warnings,
+        "output_format":          result_ext.lstrip("."),
+        "text_encoding":          text_encoding,
+        "spreadsheet_risk_detected": bool(risky_columns),
         "cleaning_preview":        cleaning_preview,
         "reviewable_suggestions": whitespace_suggestions,
         "cleaning_validation":     validation,
