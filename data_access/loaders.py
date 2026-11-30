@@ -91,7 +91,7 @@ def _check_column_labels(labels) -> None:
     # by whitespace while retaining the original header spelling.
     normalized = [x.strip().casefold() for x in text_labels]
     if len(set(normalized)) != len(normalized):
-        raise ValueError("Duplicate or case-ambiguous column labels require resolution.")
+        raise ValueError("Duplicate column labels require explicit resolution (including case variants).")
 
 
 _NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
