@@ -52,7 +52,7 @@ class StrictIngestionTests(unittest.TestCase):
 
     def test_ragged_csv_rows_are_rejected(self):
         path = self.write("ragged.csv", "id,price\n1,10\n2\n")
-        with self.assertRaisesRegex(ValueError, "2 fields"):
+        with self.assertRaisesRegex(ValueError, "expected 2"):
             load_dataset(path)
 
     def test_multi_sheet_workbook_is_not_guessed(self):
