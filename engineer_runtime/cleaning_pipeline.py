@@ -1,4 +1,6 @@
+import hashlib
 import os
+import uuid
 import pandas as pd
 
 from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
@@ -214,10 +216,20 @@ def apply_cleaning_steps(df: pd.DataFrame, steps: list):
     return cleaned, execution_log
 
 
+def source_sha256(path: str) -> str:
+    """Hash the uploaded source as a non-PII input integrity fingerprint."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
+    source_digest = source_sha256(dataset_path)
     dataset_bundle = load_dataset(dataset_path)
     raw_df = dataset_bundle.dataframe
 
@@ -246,13 +258,35 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     validation = validate_result(working_df, cleaned_df, execution_log)
     audit = audit_record(plan.get("cleaning_steps", []), execution_log, validation)
 
-    # ── Save cleaned file ────────────────────────────────────────
+    # Fail closed: never publish partial or invalid transformations, even when
+    # a proposed model step returns without raising an exception.
+    if not validation["passed"]:
+        raise ValueError("Cleaning validation failed: " + "; ".join(validation["errors"]))
+    if source_sha256(dataset_path) != source_digest:
+        raise ValueError("Source file changed during cleaning; output was not published")
+
+    # ── Publish a versioned output atomically ───────────────────
     base_name = os.path.splitext(os.path.basename(dataset_path))[0]
     source_ext = os.path.splitext(dataset_path)[1].lower()
-    # Use one consistent CSV fallback for file formats without a compatible writer.
     result_ext = source_ext if source_ext in {".csv", ".xlsx", ".json", ".jsonl", ".parquet"} else ".csv"
-    output_path = os.path.join("outputs/cleaner/cleaned_files", f"cleaned_{base_name}{result_ext}")
-    output_path = save_dataframe(cleaned_df, output_path)
+    run_id = audit["run_id"]
+    output_path = os.path.join(
+        "outputs/cleaner/cleaned_files",
+        f"cleaned_{base_name}_{run_id}{result_ext}"
+    )
+    temporary_path = os.path.join(
+        "outputs/cleaner/cleaned_files",
+        f".pending_{uuid.uuid4().hex}{result_ext}"
+    )
+    try:
+        saved_path = save_dataframe(cleaned_df, temporary_path)
+        if saved_path != temporary_path:
+            raise ValueError("Unexpected output format during cleaning publication")
+        # Only after all invariants are satisfied is the file made available.
+        os.replace(saved_path, output_path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
 
     # ── Cleaned profile summary ──────────────────────────────────
     cleaned_profile = {
@@ -278,6 +312,11 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     #   columns           (list[dict])  ← kept for planner compatibility
     return {
         "status":                  "success",
+        "publication_status":      (
+            "validated_pending_review" if validation["review_required_steps"]
+            else "validated"
+        ),
+        "source_sha256":           source_digest,
         "dataset_profile":         dataset_profile,
         "quality_diagnostics":     quality_diagnostics,
         "source_warnings":         dataset_bundle.warnings,
