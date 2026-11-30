@@ -88,6 +88,8 @@ export type CleaningRunStatus = {
   quality_assessed: boolean;
   business_quality: "not_assessed";
   can_approve: boolean;
+  can_rollback?: boolean;
+  rolled_back?: boolean;
   validation_passed: boolean;
   completed_at: string;
 };
