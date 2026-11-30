@@ -902,6 +902,76 @@ async def approve_cleaning_review(
 # CLEANING ENDPOINTS
 # ======================================================
 
+@app.get("/clean/large")
+async def streaming_cleaner_page(request: Request):
+    from engineer_runtime.streaming_validation import streaming_limits
+    state = load_session_state(request)
+    return templates.TemplateResponse(request, "cleaner_large.html", {
+        "request": request, "limits": streaming_limits(), "scan": state.get("latest_stream_scan"),
+        "error": None, "shared_dataset": get_current_shared_dataset(request),
+    }, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/clean/large")
+async def streaming_cleaner_scan(
+    request: Request, dataset: UploadFile = File(...),
+    separator: str = Form(","), text_encoding: str = Form("utf-8-sig"),
+    business_keys: str = Form(""), range_column: str = Form(""),
+    range_min: str = Form(""), range_max: str = Form(""),
+):
+    from engineer_runtime.streaming_validation import scan_delimited, streaming_limits
+    import tempfile
+    from starlette.concurrency import run_in_threadpool
+    # A private, session-scoped metadata report; never set it as shared data.
+    session = ensure_session_id(request)
+    root = os.path.join(SESSION_STATE_DIR, "stream_reports")
+    os.makedirs(root, exist_ok=True)
+    report = os.path.join(root, f"{session}_{uuid.uuid4().hex}.csv")
+    state = load_session_state(request)
+    try:
+        if os.path.splitext(dataset.filename or "")[1].lower() not in {".csv", ".tsv"}:
+            raise ValueError("Streaming validation supports CSV and TSV only")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = save_upload_file(dataset, folder=tmp, byte_limit=streaming_limits()["file_bytes"])
+            scan = await run_in_threadpool(scan_delimited, path, report,
+                separator="\t" if separator == "tab" else separator, encoding=text_encoding,
+                keys_json=business_keys, range_column=range_column, minimum=range_min, maximum=range_max)
+        # Reload state so unrelated completed actions are not overwritten.
+        state = load_session_state(request)
+        previous = state.get("stream_report_path")
+        state["latest_stream_scan"] = scan
+        state["stream_report_path"] = report
+        save_session_state(request, state)
+        if previous and previous != report and os.path.realpath(previous).startswith(os.path.realpath(root) + os.sep):
+            try:
+                os.remove(previous)
+            except OSError:
+                pass
+        return RedirectResponse("/clean/large", status_code=303)
+    except Exception as error:
+        if os.path.isfile(report):
+            os.remove(report)
+        logger.warning("Streaming scan rejected: %s", type(error).__name__)
+        return templates.TemplateResponse(request, "cleaner_large.html", {
+            "request": request, "limits": streaming_limits(), "scan": state.get("latest_stream_scan"),
+            "error": str(error) if isinstance(error, ValueError) else "Streaming scan failed",
+            "shared_dataset": get_current_shared_dataset(request),
+        }, status_code=422, headers={"Cache-Control": "no-store"})
+    finally:
+        await dataset.close()
+
+
+@app.get("/clean/large/report")
+async def download_stream_report(request: Request):
+    state = load_session_state(request)
+    path = state.get("stream_report_path")
+    root = os.path.realpath(os.path.join(SESSION_STATE_DIR, "stream_reports"))
+    if not path or not os.path.realpath(path).startswith(root + os.sep) or not os.path.isfile(path):
+        return PlainTextResponse("No streaming report in this session.", status_code=404)
+    return FileResponse(path, filename="quarantine_index.csv", media_type="text/csv",
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.post("/clean/review/rollback")
 async def restore_cleaning_review(
     request: Request,
