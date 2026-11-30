@@ -83,6 +83,44 @@ def validate_result(before, after, execution_log):
     }
     if any(x.get("status") == "applied" and x.get("action") != "cast_type" for x in execution_log):
         errors.append("An unapproved mutation type was executed")
+    # Trust no execution log alone: verify that even an apparently authorized
+    # cast kept the exact numeric meaning of every source value. This is a
+    # second safety gate independent of the execution function.
+    from decimal import Decimal, InvalidOperation
+    for item in execution_log:
+        if item.get("status") != "applied":
+            continue
+        column = item.get("column")
+        if column not in before.columns or column not in after.columns:
+            errors.append("Applied operation references a missing column")
+            continue
+        if not pd.api.types.is_numeric_dtype(after[column]):
+            errors.append(f"Applied numeric cast did not produce numeric data: {column}")
+            continue
+        if not before[column].isna().equals(after[column].isna()):
+            errors.append(f"Applied numeric cast changed the missing-value mask: {column}")
+            continue
+        if item.get("cells_converted") != int(before[column].notna().sum()):
+            errors.append(f"Applied numeric cast reported an incorrect conversion count: {column}")
+        for original, converted in zip(before[column], after[column]):
+            if pd.isna(original):
+                continue
+            try:
+                if not isinstance(original, str):
+                    raise InvalidOperation()
+                source_decimal = Decimal(original)
+                if pd.api.types.is_float_dtype(after[column]):
+                    actual_decimal = Decimal.from_float(float(converted))
+                elif pd.api.types.is_integer_dtype(after[column]):
+                    actual_decimal = Decimal(int(converted))
+                else:
+                    raise InvalidOperation()
+                if source_decimal != actual_decimal:
+                    errors.append(f"Numeric conversion lost precision or changed values: {column}")
+                    break
+            except (InvalidOperation, TypeError, ValueError, OverflowError):
+                errors.append(f"Unverifiable numeric conversion: {column}")
+                break
     protected_columns = []
     changed_columns = []
     if same_schema and same_rows and before.index.equals(after.index):
