@@ -32,6 +32,7 @@ def diagnose_column(name, series):
     tokens = set(column_tokens(name))
 
     if len(non_null) == 0:
+        result["semantic_hint"] = "empty"
         result["issues"].append({"type": "all_missing", "count": int(series.isna().sum())})
         result["recommendations"].append("Declare the column's intended meaning before imputation")
         return result
