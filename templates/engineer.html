@@ -43,6 +43,21 @@
           <p class="cleaner-muted">Instructions guide suggestions; they do not override safety rules. A configured external AI provider may receive column metadata and these instructions.</p>
         </div>
       </details>
+      <details class="cleaner-fold">
+        <summary>Optional strict date-format check</summary>
+        <div class="cleaner-fold-body">
+          <label for="date_column">Date column name (exact spelling)</label>
+          <input id="date_column" name="date_column" type="text" value="{{ date_column | default('') }}" placeholder="e.g. order_date" />
+          <label for="date_format">Source date format</label>
+          <select id="date_format" name="date_format">
+            <option value="" {% if not date_format | default('') %}selected{% endif %}>No date contract</option>
+            {% for pattern in ["YYYY-MM-DD", "MM/DD/YYYY", "DD/MM/YYYY", "YYYY/MM/DD"] %}
+              <option value="{{ pattern }}" {% if date_format | default('') == pattern %}selected{% endif %}>{{ pattern }}</option>
+            {% endfor %}
+          </select>
+          <p class="cleaner-muted">Provide both fields to check dates without changing them. Invalid calendar dates, wrong formats, and ambiguous strings will be flagged. No date conversion will be performed.</p>
+        </div>
+      </details>
       <div class="cleaner-form-actions">
         <button class="cleaner-primary" type="submit">Analyze &amp; validate file</button>
         <span class="cleaner-muted">Automatic operations are deliberately limited to verified safe conversions.</span>
@@ -96,6 +111,33 @@
       </div>
       <p class="cleaner-muted">These downloads are validated exports, not guarantees that all recommended cleaning steps were executed.</p>
     </section>
+
+    {% if result.date_contract %}
+    <section class="cleaner-panel" id="date-contract-results" aria-labelledby="date-contract-title">
+      <div class="cleaner-panel-heading">
+        <div><div class="cleaner-step">Declared rule · Read-only</div><h2 id="date-contract-title">Strict date-format check</h2></div>
+        <span class="cleaner-state">{{ "Format valid" if result.date_contract.status == "valid" else "Needs attention" }}</span>
+      </div>
+      <p>
+        Column <strong>{{ result.date_contract.column }}</strong> · Expected format
+        <strong>{{ result.date_contract.format }}</strong>.
+        This check did not change the dataset.
+      </p>
+      <div class="cleaner-stats">
+        <div><strong>{{ result.date_contract.checked_rows }}</strong><span>Values checked</span></div>
+        <div><strong>{{ result.date_contract.valid_rows }}</strong><span>Valid dates</span></div>
+        <div><strong>{{ result.date_contract.invalid_rows }}</strong><span>Invalid / wrong format</span></div>
+        <div><strong>{{ result.date_contract.missing_rows }}</strong><span>Missing values</span></div>
+      </div>
+      {% if result.date_contract.status == "violations" %}
+        <p role="status"><strong>Date contract violations detected.</strong> Example data-row positions: {{ result.date_contract.example_invalid_rows | join(", ") }}. Values are withheld from this report; no rows were deleted or fixed.</p>
+      {% elif result.date_contract.status == "no_values" %}
+        <p role="status">No populated values were available to validate. The contract cannot be confirmed.</p>
+      {% else %}
+        <p>All present values matched the declared format and calendar constraints. Other business rules remain unassessed.</p>
+      {% endif %}
+    </section>
+    {% endif %}
 
     <section class="cleaner-panel" aria-labelledby="review-heading">
       <div class="cleaner-panel-heading">
