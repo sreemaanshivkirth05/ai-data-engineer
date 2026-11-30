@@ -1333,6 +1333,7 @@ async def studio_overview(request: Request):
         "latest_analysis_available": bool(state.get("latest_analysis_report")),
         "latest_architecture_available": bool(state.get("latest_architecture_report")),
         "latest_cleaning_run": state.get("latest_cleaning_run"),
+        "latest_stream_scan": state.get("latest_stream_scan"),
         "updated_at": state.get("updated_at"),
         "message": message,
     }
