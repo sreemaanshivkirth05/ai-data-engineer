@@ -161,6 +161,16 @@ export function App1() {
                   </p>
                 </div>
               )}
+              {(overview.latest_cleaning_run.business_contracts ?? []).map(check => (
+                <div key={check.rule_id} className="rounded-md border border-[#303846] bg-[#161e29] px-3 py-2.5 text-xs text-[#b2bfd0]" role="status">
+                  <p className="font-semibold text-[#edf2fa]">{check.title}: {check.column}</p>
+                  <p className="mt-1">{check.detail}</p>
+                  <p className="mt-1">{check.valid_rows} conforming · {check.invalid_rows} violations · {check.missing_rows} actual nulls</p>
+                  {!!check.candidate_rows && <p className="mt-1">{check.candidate_rows} candidates (preview only)</p>}
+                  {check.placeholder_rows !== undefined && <p className="mt-1">{check.placeholder_rows} declared placeholders · {check.undeclared_blank_rows ?? 0} undeclared blanks</p>}
+                  <p className="mt-1">{check.status === "violations" ? "Rule violations detected." : check.status === "no_values" ? "No populated values to check." : "Declared check passed."} No declared-rule corrections applied.</p>
+                </div>
+              ))}
               {overview.latest_cleaning_run.spreadsheet_risk_detected && (
                 <p role="status" className="rounded-md border border-[#5d4b30] bg-[#2c281f] px-3 py-2 text-xs text-[#f1d5a2]">
                   Spreadsheet-formula-like text was detected. The output was saved as Parquet to preserve the data without exposing a spreadsheet formula.
