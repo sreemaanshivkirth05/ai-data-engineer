@@ -76,6 +76,8 @@
         <p>No eligible corrections remain in this review. Other AI-suggested rules are still deferred until they have dedicated safe executors.</p>
       {% endif %}
     </section>
+    {% if review.rolled_back %}<section class="cleaner-panel" role="status"><h2>Reviewed corrections rolled back</h2><p>The original validated export is active. Previous versions remain intact and the review is closed.</p></section>{% endif %}
+    {% if review.can_rollback %}<section class="cleaner-panel"><h2>Restore original validated export</h2><p>Revert all reviewed edits from this run. Earlier automatic casts remain. This closes the review and preserves its audit history.</p><form action="/clean/review/rollback" method="post" class="cleaner-review-form"><input type="hidden" name="run_id" value="{{ review.run_id }}"><input type="hidden" name="review_token" value="{{ review.token }}"><label class="cleaner-confirm"><input type="checkbox" name="confirm" value="yes" required>Restore original validated export and close review.</label><button class="cleaner-secondary" type="submit">Restore original export</button></form></section>{% endif %}
     <details class="cleaner-panel cleaner-details" {% if review.events %}open{% endif %}>
       <summary>Approval history <span class="cleaner-muted">Append-only private audit entries</span></summary>
       <div class="cleaner-fold-body">
