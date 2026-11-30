@@ -13,6 +13,8 @@ from app import app
 from data_access.loaders import load_dataset, save_dataframe
 from engineer_runtime.cleaning_pipeline import run_cleaning_pipeline
 from engineer_runtime.output_safety import is_formula_risk, spreadsheet_formula_columns
+from engineer_runtime.cleaning_pipeline import preview_records
+from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
 
 
 class LoaderBoundaryTests(unittest.TestCase):
@@ -115,6 +117,26 @@ class SpreadsheetExportTests(unittest.TestCase):
         save_dataframe(df, path)
         self.assertTrue(Path(path).exists())
         self.assertEqual(load_dataset(path).dataframe.loc[0, "amount"], "-5")
+
+
+class SensitivePreviewTests(unittest.TestCase):
+    def test_one_sensitive_value_redacts_entire_prompt_sample(self):
+        df = pd.DataFrame({"notes": ["Ready", "Person@Example.org", "Other", "Done"]})
+        col = DatasetProfilerAgent(df=df).run()["profile"]["columns"][0]
+        self.assertTrue(col["protected"])
+        self.assertTrue(col["possible_pii"])
+        self.assertEqual(col["sample_values"], [])
+        previews = preview_records(df)
+        self.assertNotIn("Person@Example.org", str(previews))
+        self.assertEqual(previews[1]["notes"], "[redacted]")
+
+    def test_sparse_sensitive_value_does_not_appear_in_previews(self):
+        values = ["Normal"] * 206
+        values[1] = "401-555-2233"
+        df = pd.DataFrame({"notes": values})
+        profile = DatasetProfilerAgent(df=df).run()["profile"]["columns"][0]
+        self.assertEqual(profile["sample_values"], [])
+        self.assertNotIn("401-555-2233", str(preview_records(df)))
 
 
 class CleanerInputUiTests(unittest.TestCase):
