@@ -69,7 +69,7 @@ def build_cleaning_run_status(result):
         "reviewable_steps": int(summary.get("reviewable_steps", 0)),
         "approved_steps": 0,
         "approved_cells": 0,
-        "policy_version": "review-whitespace-v1",
+        "policy_version": "review-rules-v2",
         "failed_steps": failed,
         "changes_applied": changes,
         "source_issue_count": observed,
@@ -112,7 +112,7 @@ def build_failed_cleaning_run():
         "reviewable_steps": 0,
         "approved_steps": 0,
         "approved_cells": 0,
-        "policy_version": "review-whitespace-v1",
+        "policy_version": "review-rules-v2",
         "validation_passed": False,
         "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
