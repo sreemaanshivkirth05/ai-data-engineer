@@ -8,9 +8,29 @@ export type DatasetInfo = {
   missing_pct: number | null;
 };
 export type MissingColumn = { name: string; missing: number };
+/** Version 1 of the backend's privacy-minimal Cleaner presentation contract. */
+export type CleaningRunStatus = {
+  schema_version: 1;
+  status: "validated" | "validated_pending_review" | "failed";
+  headline: string;
+  description: string;
+  run_id: string | null;
+  applied_steps: number;
+  review_required_steps: number;
+  failed_steps: number;
+  changes_applied: boolean;
+  source_issue_count: number;
+  planner_issue_count: number;
+  quality_assessed: boolean;
+  business_quality: "not_assessed";
+  can_approve: boolean;
+  validation_passed: boolean;
+  completed_at: string;
+};
 export type StudioOverview = {
   dataset: DatasetInfo | null;
   missing_by_column: MissingColumn[];
+  latest_cleaning_run: CleaningRunStatus | null;
   latest_analysis_available: boolean;
   latest_architecture_available: boolean;
   updated_at: string | null;
@@ -20,6 +40,7 @@ export type StudioOverview = {
 export const emptyOverview: StudioOverview = {
   dataset: null,
   missing_by_column: [],
+  latest_cleaning_run: null,
   latest_analysis_available: false,
   latest_architecture_available: false,
   updated_at: null,
