@@ -142,6 +142,25 @@ export function App1() {
                 <p className="text-sm font-semibold text-[#edf2fa]">{overview.latest_cleaning_run.headline}</p>
                 <p className="mt-1 text-xs leading-5 text-[#9dabbe]">{overview.latest_cleaning_run.description}</p>
               </div>
+              {overview.latest_cleaning_run.date_contract && (
+                <div className="rounded-md border border-[#303846] bg-[#161e29] px-3 py-2.5 text-xs text-[#b2bfd0]" role="status">
+                  <p className="font-semibold text-[#edf2fa]">
+                    Date check: {overview.latest_cleaning_run.date_contract.column} · {overview.latest_cleaning_run.date_contract.format}
+                  </p>
+                  <p className="mt-1">
+                    {overview.latest_cleaning_run.date_contract.valid_rows} valid ·
+                    {" "}{overview.latest_cleaning_run.date_contract.invalid_rows} invalid ·
+                    {" "}{overview.latest_cleaning_run.date_contract.missing_rows} missing
+                  </p>
+                  <p className="mt-1">
+                    {overview.latest_cleaning_run.date_contract.status === "valid"
+                      ? "Declared date format validated. No values were changed."
+                      : overview.latest_cleaning_run.date_contract.status === "no_values"
+                        ? "No populated date values to validate. No values were changed."
+                        : "Date contract violations need review. No values were changed."}
+                  </p>
+                </div>
+              )}
               {overview.latest_cleaning_run.spreadsheet_risk_detected && (
                 <p role="status" className="rounded-md border border-[#5d4b30] bg-[#2c281f] px-3 py-2 text-xs text-[#f1d5a2]">
                   Spreadsheet-formula-like text was detected. The output was saved as Parquet to preserve the data without exposing a spreadsheet formula.
