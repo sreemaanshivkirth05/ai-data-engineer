@@ -29,6 +29,33 @@ A deferred transformation must never appear to have run.
 Only show approval controls when an authorized executor is implemented, guarded
 by source hash + run ID + exact policy/step fingerprint.
 
+## Phase 2C safe execution
+
+The only authorized runtime transformation remains **an exact numeric cast**.
+`engineer_runtime/authorized_execution.py` rechecks the deterministic policy
+independently before using `pd.to_numeric(errors="raise")` and preserves
+nullable integer columns as integer dtype rather than writing `10.0`.
+No field containing `19.99`, ambiguous dates, or format-sensitive IDs becomes
+automatically eligible; business contracts and safe approvals are separate work.
+
+The previous dormant mutation branches in `cleaning_pipeline.py` have been
+removed. No call path can silently run imputation, outlier clipping, text
+title-casing, date fallback parsing, or duplicate deletion. Such suggestions
+stay `review_required` with *read-only* impact estimates when grounded:
+- `fill_missing`: source null count, excluding literal placeholders.
+- `remove_duplicates`: exact duplicate row candidates, not deletions.
+- other actions: impact unknown until a business contract is provided.
+
+An independent post-execution validator compares exact decimal values,
+missing-value masks, target types, and the number of converted cells. Errors
+fail publication. The `cleaning_summary` and versioned `cleaning_ui` include
+`converted_cells` and `execution_engine="safe-cast-v1"`. The Cleaner UI and
+React dashboard show the same verified count; neither claims business quality.
+
+Tests in `tests/test_cleaning_execution_phase2c.py` and
+`tests/test_cleaner_ui_contract.py` guard the restricted execution policy,
+source immutability, honest review counts and UI/API consistency.
+
 ## Mandatory change checklist
 
 When adding or changing a Cleaner backend feature:
