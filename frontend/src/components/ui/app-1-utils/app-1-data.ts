@@ -9,6 +9,20 @@ export type DatasetInfo = {
 };
 export type MissingColumn = { name: string; missing: number };
 /** Version 1 of the backend's privacy-minimal Cleaner presentation contract. */
+export type DateContractResult = {
+  rule_id: string;
+  column: string;
+  format: string;
+  status: "valid" | "violations" | "no_values";
+  checked_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  missing_rows: number;
+  example_invalid_rows: number[];
+  changes_applied: false;
+  source_values_preserved: true;
+};
+
 export type CleaningRunStatus = {
   schema_version: 1 | 2;
   status: "validated" | "validated_pending_review" | "failed";
@@ -19,6 +33,7 @@ export type CleaningRunStatus = {
   converted_cells?: number;
   execution_engine?: string;
   output_format?: string | null;
+  date_contract?: DateContractResult | null;
   spreadsheet_risk_detected?: boolean;
   source_warnings?: string[];
   review_required_steps: number;
