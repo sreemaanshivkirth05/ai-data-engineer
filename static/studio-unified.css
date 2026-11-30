@@ -257,3 +257,7 @@ body.studio-shell .studio-theme-toggle{cursor:pointer}
 @media(prefers-reduced-motion:reduce){
   body.studio-shell *,body.studio-shell *::before,body.studio-shell *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
+
+/* Analyst previously had a second dataset pill in its separate navigation.
+   Keep the compatibility IDs for its JS, but use the shared sidebar as the visible source. */
+body.studio-shell #navDatasetPill{display:none!important}
