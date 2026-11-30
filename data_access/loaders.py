@@ -91,8 +91,8 @@ def _check_column_labels(labels) -> None:
         raise ValueError("Duplicate column labels require explicit resolution.")
 
 
-_NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
-_CANONICAL_LEXEME = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]*[1-9])?$")
+_NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
+_CANONICAL_LEXEME = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
 
 
 def _must_preserve_numeric_text(value: str) -> bool:
