@@ -893,7 +893,8 @@ async def approve_cleaning_review(
 async def clean_dataset(
     request: Request,
     dataset: UploadFile = File(...),
-    business_requirements: str = Form("")
+    business_requirements: str = Form(""),
+    text_encoding: str = Form("utf-8-sig")
 ):
     ensure_session_id(request)
     dataset_path = None
@@ -903,7 +904,8 @@ async def clean_dataset(
 
         result = run_cleaning_pipeline(
             dataset_path=dataset_path,
-            business_requirements=business_requirements
+            business_requirements=business_requirements,
+            text_encoding=text_encoding,
         )
 
         cleaned_path = result.get("cleaned_file_path")
@@ -934,6 +936,7 @@ async def clean_dataset(
                 "request": request,
                 "result": result,
                 "business_requirements": business_requirements,
+                "text_encoding": text_encoding,
                 "shared_dataset": get_current_shared_dataset(request),
             }
         )
@@ -959,6 +962,7 @@ async def clean_dataset(
                 "request": request,
                 "result": {"status": "error", "report": {"error": str(e)}},
                 "business_requirements": business_requirements,
+                "text_encoding": text_encoding,
                 "shared_dataset": get_current_shared_dataset(request),
             },
             status_code=422,
