@@ -15,6 +15,21 @@ This is an upgrade of an existing FastAPI / Jinja application. The interface pro
 
 The Data Quality Studio assesses likely identifiers, ambiguous dates, booleans, email formats, blank text, numeric values and missing fields. It preserves original data when an operation requires review. **The review screen is informational: manual approval execution is not yet available.**
 
+## One application shell across all workspaces
+
+The **enterprise dark Studio navigation is now consistent** across the React overview and every server-rendered workspace. It has the same product branding, ordered navigation, reports section, active-dataset controls, header height, colors, surfaces, typography, and mobile drawer behavior.
+
+- **React overview:** `frontend/src/components/ui/app-1.tsx` and `frontend/src/components/ui/app-1-utils/app-1-sidebar.tsx`
+- **Shared Jinja shell:** `templates/layout.html` — used by Cleaner, Analyst, Architect, both reports and the fallback home page
+- **Unified design tokens and overrides:** `static/studio-unified.css` — loaded last to prevent legacy page CSS from changing the shell
+- **Mobile navigation and form states:** `static/studio-ux.js`
+- **Analyst migration:** `templates/analyst.html` now extends `templates/layout.html` rather than defining a second HTML document
+- **Consistency regression tests:** `tests/test_unified_studio_shell.py` checks the shared navigation/header/style on every route
+
+When a React production build exists, both `/` and `/home` redirect to `/studio/` instead of exposing a competing homepage. Without a build, the existing Jinja home remains as a fallback.
+
+**Important architecture note:** This is one consistent product shell, but the underlying page technologies are still React for the overview and Jinja for existing feature pages. It does not yet mean all page-specific feature panels have been rewritten in React.
+
 ## New React Studio dashboard (enterprise dark UI)
 
 The supplied 21st.dev-inspired App1 component has been adapted into `frontend/src/components/ui/app-1.tsx`. The original paste referred to an `app-1-sidebar` and `app-1-data` module that were not included, so this repository implements those dependencies, backed by real session metadata.
