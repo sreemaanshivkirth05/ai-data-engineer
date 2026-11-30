@@ -53,6 +53,7 @@ class RestrictedOutputsStaticFiles(StaticFiles):
 
 app.mount("/outputs", RestrictedOutputsStaticFiles(directory="outputs"), name="outputs")
 app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/studio/assets", StaticFiles(directory="frontend/dist/assets", check_dir=False), name="react-studio-assets")
 
 # ======================================================
 # CONSTANTS
@@ -963,3 +964,72 @@ async def session_debug(request: Request):
         "session_id": ensure_session_id(request),
         "state": state,
     })
+
+# ======================================================
+# REACT DATA STUDIO (READ-ONLY OVERVIEW)
+# ======================================================
+
+@app.get("/api/studio/overview")
+async def studio_overview(request: Request):
+    """Return session-scoped facts, never invented KPIs or raw dataset rows."""
+    state = load_session_state(request)
+    current = state.get("shared_dataset") or {}
+    dataset = None
+    diagnostics = []
+    message = None
+    path = current.get("path")
+    if path and os.path.isfile(path):
+        dataset = {
+            "name": current.get("name") or os.path.basename(path),
+            "format": current.get("format"),
+            "size_kb": current.get("size_kb"),
+            "rows": None,
+            "columns": None,
+            "duplicate_rows": None,
+            "missing_pct": None,
+        }
+        try:
+            if os.path.getsize(path) > 25 * 1024 * 1024:
+                message = "Profiling is skipped above 25 MB to keep the dashboard responsive."
+            else:
+                import pandas as pd
+                from data_access.loaders import load_dataset
+                frame = load_dataset(path).dataframe
+                dataset["rows"] = int(len(frame))
+                dataset["columns"] = int(len(frame.columns))
+                dataset["duplicate_rows"] = int(frame.duplicated().sum())
+                total_cells = len(frame) * len(frame.columns)
+                dataset["missing_pct"] = round(float(frame.isna().sum().sum() / total_cells * 100), 2) if total_cells else 0.0
+                diagnostics = [
+                    {"name": str(column), "missing": int(frame[column].isna().sum())}
+                    for column in frame.columns
+                ]
+                diagnostics.sort(key=lambda item: item["missing"], reverse=True)
+                diagnostics = diagnostics[:8]
+        except Exception:
+            message = "Dataset profiling is unavailable for this file."
+    payload = {
+        "dataset": dataset,
+        "missing_by_column": diagnostics,
+        "latest_analysis_available": bool(state.get("latest_analysis_report")),
+        "latest_architecture_available": bool(state.get("latest_architecture_report")),
+        "updated_at": state.get("updated_at"),
+        "message": message,
+    }
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/studio")
+async def studio_redirect():
+    return RedirectResponse("/studio/", status_code=307)
+
+
+@app.get("/studio/")
+async def studio_page():
+    bundle = "frontend/dist/index.html"
+    if not os.path.isfile(bundle):
+        return PlainTextResponse(
+            "React studio is not built. Run npm install and npm run build inside frontend/, then reload.",
+            status_code=503,
+        )
+    return FileResponse(bundle, media_type="text/html", headers={"Cache-Control": "no-cache"})
