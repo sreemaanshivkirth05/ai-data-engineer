@@ -8,16 +8,19 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import re
+
+_SCAN_SLOT = threading.BoundedSemaphore(1)
 
 NUMERIC = re.compile(r"^[+-]?[0-9]+(?:\.[0-9]+)?$")
 
 
 def streaming_limits():
     return {
-        "file_bytes": int(os.getenv("CLEANER_STREAM_MAX_BYTES", str(256 * 1024 * 1024))),
+        "file_bytes": min(int(os.getenv("CLEANER_STREAM_MAX_BYTES", str(256 * 1024 * 1024))), int(os.getenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024)))),
         "rows": int(os.getenv("CLEANER_STREAM_MAX_ROWS", "2000000")),
         "columns": int(os.getenv("CLEANER_STREAM_MAX_COLUMNS", "200")),
         "cells": int(os.getenv("CLEANER_STREAM_MAX_CELLS", "50000000")),
@@ -33,7 +36,17 @@ def _bound(raw):
     return Decimal(raw)
 
 
-def scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
+def scan_delimited(path, report_path, **options):
+    """Limit concurrent scans per worker; avoid accumulating disk-backed jobs."""
+    if not _SCAN_SLOT.acquire(blocking=False):
+        raise ValueError("A streaming scan is already running in this worker")
+    try:
+        return _scan_delimited(path, report_path, **options)
+    finally:
+        _SCAN_SLOT.release()
+
+
+def _scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
                    keys_json="", range_column="", minimum="", maximum=""):
     cap = streaming_limits()
     if min(cap.values()) <= 0:
