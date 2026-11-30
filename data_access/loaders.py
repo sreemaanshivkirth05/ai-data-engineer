@@ -293,11 +293,11 @@ def save_dataframe(df: pd.DataFrame, output_path: str) -> str:
         return output_path
 
     if ext == ".json":
-        df.to_json(output_path, orient="records", indent=2)
+        df.to_json(output_path, orient="records", indent=2, double_precision=15)
         return output_path
 
     if ext in {".jsonl", ".ndjson"}:
-        df.to_json(output_path, orient="records", lines=True)
+        df.to_json(output_path, orient="records", lines=True, double_precision=15)
         return output_path
 
     if ext == ".parquet":
