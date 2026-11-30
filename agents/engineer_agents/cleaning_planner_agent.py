@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import re
+import threading
+from queue import Queue, Empty
 
 from llm.huggingface_client import HuggingFaceClient
 from llm.ollama_client import OllamaClient
@@ -14,6 +16,9 @@ MAX_ISSUES = 25
 MAX_CHECKS = 8
 MAX_RESPONSE = 65536
 MAX_PROMPT_COLUMNS = 100
+# One outstanding provider call per process: a stalled provider cannot spawn
+# an unbounded number of threads. Provider HTTP timeouts still apply.
+_PROVIDER_SLOT = threading.BoundedSemaphore(1)
 ACTIONS = {"replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
            "standardize_date", "remove_duplicates", "clip_outliers"}
 ISSUES = {"missing_values", "type_mismatch", "duplicates", "outliers",
@@ -43,6 +48,32 @@ class CleaningPlannerAgent:
         self.allow_ai = bool(allow_ai)
         self.llm = None  # Lazy initialization: no credentials/network needed by default.
 
+    def _generate_bounded(self, prompt):
+        if not _PROVIDER_SLOT.acquire(blocking=False):
+            raise TimeoutError("Planner provider is busy")
+        results = Queue(maxsize=1)
+        def worker():
+            try:
+                results.put((True, self.llm.generate(prompt, max_tokens=1800)))
+            except Exception as error:
+                results.put((False, error))
+            finally:
+                _PROVIDER_SLOT.release()
+        thread = threading.Thread(target=worker, daemon=True)
+        try:
+            thread.start()
+        except Exception:
+            _PROVIDER_SLOT.release()
+            raise
+        timeout = max(0.01, min(60.0, float(os.getenv("CLEANER_AI_DEADLINE_SECONDS", "30"))))
+        try:
+            ok, value = results.get(timeout=timeout)
+        except Empty:
+            raise TimeoutError("Planner deadline exceeded") from None
+        if not ok:
+            raise value
+        return value
+
     def run(self, dataset_profile, business_requirements=""):
         # Free-text requirements and raw sample values never leave this planner.
         # Structured business contracts are evaluated independently by Python.
@@ -52,7 +83,7 @@ class CleaningPlannerAgent:
                 try:
                     self.llm = HuggingFaceClient() if self.provider == "huggingface" else OllamaClient()
                     prompt = self._build_prompt(dataset_profile, business_requirements)
-                    response = self._clean_response(self.llm.generate(prompt, max_tokens=1800))
+                    response = self._clean_response(self._generate_bounded(prompt))
                     plan = json.loads(response, object_pairs_hook=_unique_object,
                                       parse_constant=_reject_constant)
                     result = self._validate_plan(plan, dataset_profile)
