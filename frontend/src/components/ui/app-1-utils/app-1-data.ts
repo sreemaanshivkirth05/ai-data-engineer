@@ -23,6 +23,25 @@ export type DateContractResult = {
   source_values_preserved: true;
 };
 
+export type BusinessContractResult = {
+  rule_id: string;
+  title: string;
+  column: string;
+  status: "valid" | "violations" | "no_values";
+  detail: string;
+  checked_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  missing_rows: number;
+  candidate_rows: number;
+  placeholder_rows?: number;
+  undeclared_blank_rows?: number;
+  unverified_numeric_rows?: number;
+  example_candidate_rows?: number[];
+  example_invalid_rows: number[];
+  changes_applied: false;
+};
+
 export type CleaningRunStatus = {
   schema_version: 1 | 2;
   status: "validated" | "validated_pending_review" | "failed";
@@ -34,6 +53,7 @@ export type CleaningRunStatus = {
   execution_engine?: string;
   output_format?: string | null;
   date_contract?: DateContractResult | null;
+  business_contracts?: BusinessContractResult[];
   spreadsheet_risk_detected?: boolean;
   source_warnings?: string[];
   review_required_steps: number;
