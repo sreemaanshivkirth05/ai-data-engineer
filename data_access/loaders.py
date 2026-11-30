@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 from engineer_runtime.cleaning_policy import is_identifier
+from engineer_runtime.output_safety import assert_safe_spreadsheet_export
 
 
 SUPPORTED_FORMATS = {
@@ -117,15 +118,52 @@ def _must_preserve_numeric_text(value: str) -> bool:
     return False
 
 
-def _read_delimited_preserving_keys(path: str, sep: str) -> pd.DataFrame:
+def _delimited_separator(path: str, fallback: str, encoding: str) -> str:
+    """Recognize common CSV delimiters, rejecting ambiguous input rather than guessing."""
+    if fallback == "\t":  # TSV is a format contract, not autodetection.
+        return fallback
+    with open(path, "r", encoding=encoding, newline="") as handle:
+        sample = handle.read(32768)
+    if not sample.strip():
+        raise ValueError("Dataset is empty")
+    try:
+        detected = csv.Sniffer().sniff(sample, delimiters=",;|\t").delimiter
+    except csv.Error:
+        detected = fallback
+    return detected
+
+
+def _guard_excel_formulas(path: str, sheet_name: str) -> None:
+    """Excel formulas without evaluated cached values must never be silently loaded."""
+    if not path.lower().endswith(".xlsx"):
+        raise ValueError("Legacy .xls is not safely supported; save as .xlsx or CSV")
+    from openpyxl import load_workbook
+    workbook = load_workbook(path, read_only=True, data_only=False)
+    try:
+        sheet = workbook[sheet_name]
+        for row in sheet.iter_rows():
+            if any(cell.data_type == "f" for cell in row):
+                raise ValueError(
+                    "Workbook contains Excel formula cells; import evaluated values "
+                    "as static data before cleaning."
+                )
+    finally:
+        workbook.close()
+
+
+def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-sig") -> pd.DataFrame:
     # Strictly scan every record before pandas can mangle duplicate headers,
     # pad incomplete rows or coerce lexical values like 0012 and 10.50.
-    with open(path, "r", encoding="utf-8-sig", newline="") as source:
+    sep = _delimited_separator(path, sep, encoding)
+    with open(path, "r", encoding=encoding, newline="") as source:
         reader = csv.reader(source, delimiter=sep, strict=True)
         try:
             headers = next(reader)
             _check_column_labels(headers)
             force_text = {name for name in headers if is_identifier(name)}
+            # Preserve integer dtype with missing entries instead of float 10.0.
+            nullable_int = {name: True for name in headers}
+            missing_int = {name: False for name in headers}
             for record_number, row in enumerate(reader, start=2):
                 if not row:
                     continue
@@ -135,16 +173,29 @@ def _read_delimited_preserving_keys(path: str, sep: str) -> pd.DataFrame:
                         f"expected {len(headers)}."
                     )
                 for name, value in zip(headers, row):
+                    if value == "":
+                        missing_int[name] = True
+                    elif nullable_int[name]:
+                        try:
+                            candidate = int(value)
+                            if (not re.fullmatch(r"-?(?:0|[1-9][0-9]*)", value)
+                                    or candidate < -(2**63) or candidate > 2**63 - 1):
+                                nullable_int[name] = False
+                        except ValueError:
+                            nullable_int[name] = False
                     if name not in force_text and _must_preserve_numeric_text(value):
                         force_text.add(name)
         except csv.Error as error:
             raise ValueError(f"Malformed delimited file: {error}") from error
         except StopIteration as error:
             raise ValueError("Dataset has no header row.") from error
+    column_types = {name: "string" for name in force_text}
+    for name in headers:
+        if name not in force_text and nullable_int[name] and missing_int[name]:
+            column_types[name] = "Int64"
     return pd.read_csv(
-        path, sep=sep, dtype={name: "string" for name in force_text},
-        encoding="utf-8-sig", keep_default_na=False, na_values=[""],
-        on_bad_lines="error"
+        path, sep=sep, dtype=column_types, encoding=encoding,
+        keep_default_na=False, na_values=[""], on_bad_lines="error"
     )
 
 
@@ -191,16 +242,20 @@ def load_dataframe(path: str) -> pd.DataFrame:
     return load_dataset(path).dataframe
 
 
-def load_dataset(path: str) -> DatasetBundle:
+def load_dataset(path: str, text_encoding: str = "utf-8-sig") -> DatasetBundle:
+    if text_encoding not in {"utf-8-sig", "latin-1"}:
+        raise ValueError("Unsupported text encoding: select UTF-8 or Latin-1")
     dataset_format = infer_dataset_format(path)
+    if os.path.splitext(path)[1].lower() == ".xls":
+        raise ValueError("Legacy .xls requires converting to .xlsx or CSV before import")
     warnings: List[str] = []
     metadata: Dict[str, Any] = {}
 
     if dataset_format == "csv":
-        df = _read_delimited_preserving_keys(path, ",")
+        df = _read_delimited_preserving_keys(path, ",", text_encoding)
 
     elif dataset_format == "tsv":
-        df = _read_delimited_preserving_keys(path, "\t")
+        df = _read_delimited_preserving_keys(path, "\t", text_encoding)
 
     elif dataset_format == "xlsx":
         # Explicit selection is required for multi-sheet workbooks. Use an
@@ -224,13 +279,14 @@ def load_dataset(path: str) -> DatasetBundle:
                 "" if pd.isna(v) else str(v) for v in first_row.iloc[0].tolist()
             ]
             _check_column_labels(headers)
+            _guard_excel_formulas(path, selected_sheet)
             _guard_excel_formatted_identifiers(path, selected_sheet, headers)
             dtype = {name: "string" for name in headers if is_identifier(name)}
             df = pd.read_excel(excel_file, sheet_name=selected_sheet, dtype=dtype)
             metadata["selected_sheet"] = selected_sheet
 
     elif dataset_format == "json":
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding=text_encoding) as f:
             obj = json.load(f)
         df, json_meta, json_warnings = _flatten_json_records(obj)
         metadata.update(json_meta)
@@ -266,6 +322,15 @@ def load_dataset(path: str) -> DatasetBundle:
         raise ValueError("Loaded dataset is not a valid dataframe.")
 
     _check_column_labels(df.columns.tolist())
+    # pandas cannot reliably deduplicate or profile nested list/dict cells.
+    for column in df.columns:
+        series = df[column]
+        if pd.api.types.is_object_dtype(series):
+            if series.map(lambda value: isinstance(value, (list, dict, tuple, set))).any():
+                raise ValueError(
+                    f"Nested objects or arrays in column '{column}' are not supported; "
+                    "flatten source records explicitly before importing."
+                )
     if len(df) == 0:
         raise ValueError("Dataset has no records; no cleaning output was created.")
 
@@ -285,10 +350,12 @@ def save_dataframe(df: pd.DataFrame, output_path: str) -> str:
     ext = os.path.splitext(output_path)[1].lower()
 
     if ext == ".csv":
+        assert_safe_spreadsheet_export(df)
         df.to_csv(output_path, index=False)
         return output_path
 
     if ext in {".xlsx", ".xls"}:
+        assert_safe_spreadsheet_export(df)
         df.to_excel(output_path, index=False)
         return output_path
 
@@ -305,5 +372,6 @@ def save_dataframe(df: pd.DataFrame, output_path: str) -> str:
         return output_path
 
     fallback = output_path + ".csv"
+    assert_safe_spreadsheet_export(df)
     df.to_csv(fallback, index=False)
     return fallback
