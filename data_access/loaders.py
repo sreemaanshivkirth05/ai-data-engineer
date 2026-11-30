@@ -143,6 +143,45 @@ def _read_delimited_preserving_keys(path: str, sep: str) -> pd.DataFrame:
     )
 
 
+def _guard_excel_formatted_identifiers(path, sheet_name, headers):
+    """Reject Excel IDs whose visible leading zeros exist only as cell style.
+
+    Pandas sees the stored number 123 rather than Excel's displayed 00123.
+    Users must convert such identifiers to literal text in the workbook.
+    """
+    if not path.lower().endswith(".xlsx"):
+        return
+    from openpyxl import load_workbook
+
+    protected_indices = [
+        (index, label) for index, label in enumerate(headers, start=1)
+        if is_identifier(label)
+    ]
+    if not protected_indices:
+        return
+    workbook = load_workbook(path, read_only=True, data_only=False)
+    try:
+        sheet = workbook[sheet_name]
+        for index, label in protected_indices:
+            for row in sheet.iter_rows(
+                min_row=2, min_col=index, max_col=index
+            ):
+                cell = row[0]
+                number_format = str(cell.number_format or "").split(";")[0].strip()
+                if (
+                    cell.data_type == "n"
+                    and isinstance(cell.value, (int, float))
+                    and re.fullmatch(r"0{2,}", number_format)
+                ):
+                    raise ValueError(
+                        f"Excel identifier column '{label}' has numeric cells "
+                        "with display-only leading zeros; convert IDs to stored "
+                        "text before importing."
+                    )
+    finally:
+        workbook.close()
+
+
 def load_dataframe(path: str) -> pd.DataFrame:
     return load_dataset(path).dataframe
 
@@ -180,6 +219,7 @@ def load_dataset(path: str) -> DatasetBundle:
                 "" if pd.isna(v) else str(v) for v in first_row.iloc[0].tolist()
             ]
             _check_column_labels(headers)
+            _guard_excel_formatted_identifiers(path, selected_sheet, headers)
             dtype = {name: "string" for name in headers if is_identifier(name)}
             df = pd.read_excel(excel_file, sheet_name=selected_sheet, dtype=dtype)
             metadata["selected_sheet"] = selected_sheet
