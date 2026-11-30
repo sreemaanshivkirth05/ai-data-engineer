@@ -287,6 +287,17 @@
         <h2>{{ session_cleaning_summary.headline }}</h2>
         <p>{{ session_cleaning_summary.description }}</p>
         <p class="cleaner-muted">{{ session_cleaning_summary.approved_steps | default(0) }} explicitly approved rule(s), {{ session_cleaning_summary.approved_cells | default(0) }} reviewed cell edits. Business quality is not rated.</p>
+        {% if session_cleaning_summary.date_contract %}
+          <p role="status">
+            <strong>Date contract: {{ session_cleaning_summary.date_contract.status | replace("_", " ") }}</strong>
+            · {{ session_cleaning_summary.date_contract.column }}
+            · {{ session_cleaning_summary.date_contract.format }}
+            · {{ session_cleaning_summary.date_contract.valid_rows }} valid
+            · {{ session_cleaning_summary.date_contract.invalid_rows }} invalid
+            · {{ session_cleaning_summary.date_contract.missing_rows }} missing.
+            No dates were changed.
+          </p>
+        {% endif %}
         {% if session_cleaning_summary.can_approve %}
           <a href="/clean/review" class="cleaner-primary">Review remaining safe corrections</a>
         {% endif %}
