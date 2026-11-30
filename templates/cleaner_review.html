@@ -9,7 +9,7 @@
   <header class="cleaner-page-header">
     <div class="cleaner-eyebrow">Data preparation · Review</div>
     <h1>Review proposed corrections</h1>
-    <p>Changes are never applied automatically here. Review each supported whitespace correction and approve it separately. No rows are deleted, no null values are filled and no dates are guessed.</p>
+    <p>Changes are never applied automatically here. Review each supported text correction and approve it separately. No rows are deleted, no null values are filled and no dates are guessed.</p>
   </header>
   <div class="cleaner-actions">
     <a href="/clean" class="cleaner-secondary">Back to Data Cleaner</a>
@@ -25,15 +25,15 @@
     {% if request.query_params.get("applied") == "1" %}
     <section class="cleaner-panel" role="status">
       <h2>Reviewed correction applied</h2>
-      <p>The approved whitespace change passed validation. The current shared dataset and download now point to its new version.</p>
+      <p>The approved text correction passed validation. The current shared dataset and download now point to its new version.</p>
     </section>
     {% endif %}
     <section class="cleaner-panel">
       <div class="cleaner-panel-heading">
-        <div><div class="cleaner-step">Run-bound approval</div><h2>Safe whitespace rules</h2></div>
+        <div><div class="cleaner-step">Run-bound approval</div><h2>Eligible text corrections</h2></div>
         <span class="cleaner-state">{{ review.choices | length }} available</span>
       </div>
-      <p class="cleaner-muted">Policy {{ review.policy_version }} · Run {{ review.run_id }} · Approval scope: this anonymous browser session only (not an authenticated account).</p>
+      <p class="cleaner-muted">Policy {{ review.policy_version }} · Run {{ review.run_id }} · Approval scope: this anonymous browser session only (not an authenticated account). Expires {{ review.expires_at }}.</p>
       <div class="cleaner-stats">
         <div><strong>{{ review.approved_steps }}</strong><span>Approved rules</span></div>
         <div><strong>{{ review.approved_cells }}</strong><span>Approved cell edits</span></div>
@@ -44,7 +44,7 @@
         <article class="cleaner-review-card">
           <div class="cleaner-panel-heading">
             <div>
-              <h3>Trim outer spaces · {{ choice.column }}</h3>
+              <h3>{{ {'trim_whitespace':'Trim outer spaces','map_declared_category':'Apply declared mapping','normalize_declared_date':'Normalize valid dates to ISO'}.get(choice.action, 'Review correction') }} · {{ choice.column }}</h3>
               <p class="cleaner-muted">{{ choice.candidate_cells }} eligible cells. Protected fields and formula-like values cannot be edited with this rule.</p>
             </div>
             <span class="cleaner-state">Requires approval</span>
@@ -66,14 +66,14 @@
             <input type="hidden" name="review_token" value="{{ review.token }}">
             <label class="cleaner-confirm">
               <input type="checkbox" name="confirm" value="yes" required>
-              I have reviewed the examples and authorize this specific whitespace correction.
+              I have reviewed the examples and authorize this specific text correction.
             </label>
             <button class="cleaner-primary" type="submit">Approve and apply {{ choice.candidate_cells }} cell edits</button>
           </form>
         </article>
         {% endfor %}
       {% else %}
-        <p>No safe whitespace corrections remain in this review. Other AI-suggested rules are still deferred until they have dedicated safe executors.</p>
+        <p>No eligible text corrections remain in this review. Other AI-suggested rules are still deferred until they have dedicated safe executors.</p>
       {% endif %}
     </section>
     <details class="cleaner-panel cleaner-details" {% if review.events %}open{% endif %}>
