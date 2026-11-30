@@ -1,4 +1,4 @@
-# Cleaning module remaining work (after business contract batch 1)
+# Cleaning module remaining work (after business contract batch 2)
 
 This is a **planning estimate**, not a claim that a fixed number of commits
 will complete the module. Each area needs implementation, frontend/API
@@ -13,12 +13,12 @@ claim of 100% data correction accuracy until measured on labeled datasets.
    Remaining: dedicated reviewed mapping executor and full value-level preview.
 3. **Missing-value and placeholder policies — validation implemented.** Remaining:
    explicitly authorized placeholder replacement/imputation with contract-aware validation.
-4. **Duplicate review and business row identity** — safe composite keys and
-   transaction semantics before any row deletion is allowed.
-5. **Numeric bounds and outlier policies** — domain-approved ranges,
-   quarantines and never assuming large values are invalid.
-6. **Planner safety and reliability** — strict response parsing,
-   timeouts, truncation/error reporting, provider opt-in and privacy controls.
+4. **Duplicate review and business row identity — detection implemented.** Remaining:
+   verified transaction semantics and a dedicated approval/deletion executor.
+5. **Numeric bounds and outlier policies — validation implemented.** Remaining:
+   quarantine and any separately authorized corrections.
+6. **Planner safety and reliability — baseline implemented.** Remaining:
+   real-provider smoke tests, hard wall-clock job deadlines, and deeper privacy/threat review.
 7. **Approval, audit and security hardening** — authenticated approvers,
    consistent storage transactions, retention, access policies, and robust PII protection.
 8. **Scalability and housekeeping** — datasets larger than RAM,
@@ -26,6 +26,30 @@ claim of 100% data correction accuracy until measured on labeled datasets.
 9. **Final release verification** — full browser/manual accessibility flows,
    large-file load tests, labeled cleaning benchmarks, threat review, and
    final regression pass. Do this after the other workstreams, as requested.
+
+## Completed in business contract batch 2
+
+- Business-key checks support 1–8 exact loaded column names. They report
+  missing key components, all members of repeated-key groups and additional
+  occurrences; no rows are deleted. The declared key fields are read-only.
+- Numeric range checks compare loaded exact represented values against one
+  or two explicit inclusive decimal bounds. They report below/above-bound
+  counts, unparseable values, nulls and example row positions. No clipping.
+- Cleaner AI planning defaults to deterministic. Per-run opt-in sends
+  only bounded schema metadata and aggregate counts to the configured
+  provider. Raw samples, statistics, protected fields, free-text notes and
+  declared business-rule values are excluded. This is data minimization,
+  not comprehensive PII prevention. Ollama and Hugging Face have request
+  timeouts, strict JSON/schema checks, parameter-aware deduplication,
+  bounded plan sizes with omitted-item counts, and a visible fallback
+  status. No blanket missing-value imputation or heuristic clipping is
+  proposed by the deterministic fallback.
+
+The Cleaner form/results, session summary and React dashboard display the
+new rules and planner status. Tests in `tests/test_cleaning_batch_two.py`
+cover the new behavior, including mocked provider failures and read-only
+contract column preservation. No live model request or browser manual
+verification has been performed in this batch.
 
 ## Completed in business contract batch 1
 
@@ -43,9 +67,8 @@ offered for whitespace approval in that run. Configured mappings and placeholder
 strings are not sent to the planner or stored in the overview response. Invalid
 rule configuration rejects the upload before publishing.
 
-The remaining six original workstreams are items 4–9 below the first three
-validation workstreams, with the executable correction follow-ups in items 1–3
-still open. This is not a claim that all three original workstreams are closed.
+The remaining original workstreams and executable correction follow-ups are
+listed above. Validation and preview do not imply correction.
 
 ## Completed in the previous iteration
 
