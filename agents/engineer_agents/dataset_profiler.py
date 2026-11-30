@@ -48,6 +48,12 @@ class DatasetProfilerAgent:
 
             classification = classify_column(col, series)
             col_profile.update(classification)
+            # Count possible literal placeholders across all loaded values.
+            # This is advisory: tokens are not silently converted to null.
+            col_profile["placeholder_candidate_count"] = int(non_null.map(
+                lambda value: isinstance(value, str) and value.strip().upper()
+                in {"ERROR", "UNKNOWN", "N/A", "NULL", "?"}
+            ).sum())
             # Do not present raw examples from protected or PII-like columns.
             if classification["protected"] or classification["possible_pii"]:
                 col_profile["sample_values"] = []
