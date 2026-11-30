@@ -23,6 +23,7 @@
       <div><div class="cleaner-step">01 · Input</div><h2 id="upload-heading">Upload a dataset</h2></div>
       <span class="cleaner-muted">CSV · TSV · Excel · JSON · Parquet</span>
     </div>
+    {% set config = contract_config | default({}) %}
     <form action="/clean" method="post" enctype="multipart/form-data" class="cleaner-form">
       <div class="cleaner-upload">
         <label for="dataset">Choose a dataset file</label>
@@ -40,7 +41,9 @@
         <div class="cleaner-fold-body">
           <label for="business_requirements">Business requirements</label>
           <textarea id="business_requirements" name="business_requirements" rows="3" placeholder="Example: This dataset contains retail transactions. Preserve order IDs, and flag unusual dates rather than guessing their formats.">{{ business_requirements or "" }}</textarea>
-          <p class="cleaner-muted">Instructions guide suggestions; they do not override safety rules. A configured external AI provider may receive column metadata and these instructions.</p>
+          <p class="cleaner-muted">These notes are not sent to the model or evaluated as executable rules. Use the explicit checks below to enforce business requirements.</p>
+          <label><input type="checkbox" name="allow_ai_planner" value="true" {% if config.get('allow_ai_planner', false) %}checked{% endif %}> Enable configured AI planner for this run (optional)</label>
+          <p class="cleaner-muted">Default: deterministic planning, no AI request. Enabling this sends limited schema metadata, field names and aggregate counts to the configured Ollama or Hugging Face endpoint (which may be external). Raw examples, numeric statistics, free-text notes and business-rule values are excluded. Recommendations remain subject to safety rules.</p>
         </div>
       </details>
       <details class="cleaner-fold">
@@ -58,7 +61,6 @@
           <p class="cleaner-muted">Provide both fields to check dates without changing them. Invalid calendar dates, wrong formats, and ambiguous strings will be flagged. No date conversion will be performed.</p>
         </div>
       </details>
-      {% set config = contract_config | default({}) %}
       <details class="cleaner-fold">
         <summary>Optional decimal, category and missing-value rules</summary>
         <div class="cleaner-fold-body">
@@ -86,6 +88,23 @@
           <textarea id="missing_placeholders" name="missing_placeholders" rows="2" placeholder='["UNKNOWN", "N/A"]'>{{ config.get('missing_placeholders', '') }}</textarea>
           <label><input type="checkbox" name="missing_required" value="true" {% if config.get('missing_required', false) %}checked{% endif %}> Column must contain a non-missing value</label>
           <p class="cleaner-muted">Actual nulls, declared placeholders and undeclared blank strings are counted separately. No values are filled or replaced.</p>
+        </div>
+      </details>
+      <details class="cleaner-fold">
+        <summary>Optional business-key and numeric range rules</summary>
+        <div class="cleaner-fold-body">
+          <h3>Business-key uniqueness</h3>
+          <label for="business_keys">Key columns (JSON array, one to eight exact names)</label>
+          <textarea id="business_keys" name="business_keys" rows="2" placeholder='["order_id", "line_number"]'>{{ config.get('business_keys', '') }}</textarea>
+          <p class="cleaner-muted">Repeated composite keys and missing key components are flagged. Repeated rows can be legitimate; no rows are deleted.</p>
+          <h3>Numeric range</h3>
+          <label for="range_column">Numeric column</label>
+          <input id="range_column" name="range_column" value="{{ config.get('range_column', '') }}" placeholder="e.g. quantity">
+          <label for="range_min">Inclusive minimum (optional)</label>
+          <input id="range_min" name="range_min" value="{{ config.get('range_min', '') }}" placeholder="0">
+          <label for="range_max">Inclusive maximum (optional)</label>
+          <input id="range_max" name="range_max" value="{{ config.get('range_max', '') }}" placeholder="100">
+          <p class="cleaner-muted">Enter at least one bound if you choose a column. Values outside your declared bounds are reported, never clipped or deleted.</p>
         </div>
       </details>
       <div class="cleaner-form-actions">
@@ -126,6 +145,17 @@
         <div><strong>{{ ui.source_issue_count }}</strong><span>Source findings</span></div>
         <div><strong>{{ ui.failed_steps }}</strong><span>Failed steps</span></div>
       </div>
+      {% if ui.planner_status %}
+        {% set planner = ui.planner_status %}
+        <div class="cleaner-note" role="status">
+          <strong>Planner: {{ "AI recommendations" if planner.mode == "ai" else "Deterministic rules" }}</strong>
+          {% if planner.requested_ai and planner.mode != "ai" %} · Configured AI unavailable or invalid; deterministic fallback used.{% endif %}
+          {% if planner.mode == "ai" %} · {{ planner.provider }} · Metadata only.{% elif not planner.requested_ai %} · No AI request made.{% endif %}
+          {% if planner.omitted_steps or planner.omitted_issues or planner.omitted_checks %}
+            <p>Plan limit reached: {{ planner.omitted_steps }} steps, {{ planner.omitted_issues }} issues and {{ planner.omitted_checks }} checks omitted. Review further columns in another run.</p>
+          {% endif %}
+        </div>
+      {% endif %}
       <div class="cleaner-result-meta">
         <span>{{ result.rows_before_cleaning }} → {{ result.rows_after_cleaning }} rows</span>
         <span>{{ result.dataset_profile.column_count }} columns</span>
@@ -181,10 +211,12 @@
         <summary>{{ check.title }} · {{ check.column }} · {{ check.status | replace("_", " ") }}</summary>
         <div class="cleaner-fold-body">
           <p>{{ check.detail }}</p>
-          <p><strong>{{ check.valid_rows }}</strong> conforming · <strong>{{ check.invalid_rows }}</strong> violations · <strong>{{ check.missing_rows }}</strong> actual nulls · {{ check.checked_rows }} checked</p>
+          <p><strong>{{ check.valid_rows }}</strong> conforming · <strong>{{ check.invalid_rows }}</strong> violations · <strong>{{ check.missing_rows }}</strong> {{ "rows with missing key components" if check.rule_id == "business-key-v1" else "actual nulls" }} · {{ check.checked_rows }} checked</p>
+          {% if check.duplicate_groups is defined %}<p>{{ check.duplicate_groups }} repeated key groups · {{ check.duplicate_key_rows }} participating rows · {{ check.extra_occurrences }} additional occurrences. No rows removed.</p>{% endif %}
+          {% if check.below_minimum is defined %}<p>{{ check.below_minimum }} below minimum · {{ check.above_maximum }} above maximum · {{ check.unparseable_rows }} nonnumeric or unverifiable values. No clipping.</p>{% endif %}
           {% if check.unverified_numeric_rows is defined %}<p>{{ check.unverified_numeric_rows }} binary numeric values could not be proven to fit without rounding.</p>{% endif %}
           {% if check.placeholder_rows is defined %}<p>{{ check.placeholder_rows }} declared placeholder matches · {{ check.undeclared_blank_rows }} undeclared blank strings.</p>{% endif %}
-          {% if check.candidate_rows %}<p>{{ check.candidate_rows }} correction candidates (preview only). Example data-row positions: {{ check.example_candidate_rows | join(", ") }}.</p>{% endif %}
+          {% if check.candidate_rows %}<p>{{ check.candidate_rows }} review candidates (preview only). Example data-row positions: {{ check.example_candidate_rows | join(", ") }}.</p>{% endif %}
           {% if check.example_invalid_rows %}<p>Example violation row positions: {{ check.example_invalid_rows | join(", ") }}.</p>{% endif %}
           {% if check.status == "no_values" %}<p>No populated values were available for this check.</p>{% endif %}
         </div>
@@ -341,6 +373,9 @@
         <h2>{{ session_cleaning_summary.headline }}</h2>
         <p>{{ session_cleaning_summary.description }}</p>
         <p class="cleaner-muted">{{ session_cleaning_summary.approved_steps | default(0) }} explicitly approved rule(s), {{ session_cleaning_summary.approved_cells | default(0) }} reviewed cell edits. Business quality is not rated.</p>
+        {% if session_cleaning_summary.planner_status %}
+          <p>Planner: {{ session_cleaning_summary.planner_status.mode }}{% if session_cleaning_summary.planner_status.requested_ai and session_cleaning_summary.planner_status.mode != "ai" %} (fallback){% endif %} · {{ session_cleaning_summary.planner_status.omitted_steps }} steps omitted by limit.</p>
+        {% endif %}
         {% for check in session_cleaning_summary.business_contracts | default([]) %}
           <p role="status"><strong>{{ check.title }}: {{ check.status | replace("_", " ") }}</strong> · {{ check.column }} · {{ check.invalid_rows }} violations · {{ check.candidate_rows | default(0) }} candidates (preview only). No declared-rule corrections applied.</p>
         {% endfor %}
