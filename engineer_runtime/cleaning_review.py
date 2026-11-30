@@ -2,6 +2,7 @@
 import hashlib
 import json
 from engineer_runtime.cleaning_policy import assess_step
+from engineer_runtime.authorized_execution import estimate_review_impact
 
 
 def fingerprint(step):
@@ -13,7 +14,20 @@ def review_plan(frame, steps):
     reviews = []
     for index, step in enumerate(steps):
         allowed, reason = assess_step(frame, step)
-        reviews.append({'index': index, 'fingerprint': fingerprint(step), 'action': step.get('action'), 'column': step.get('column'), 'decision': 'auto' if allowed else 'review_required', 'reason': reason})
+        impact = (
+            {"candidate_rows": None, "basis": "Exact numeric conversion" }
+            if allowed else estimate_review_impact(frame, step)
+        )
+        reviews.append({
+            'index': index,
+            'fingerprint': fingerprint(step),
+            'action': step.get('action'),
+            'column': step.get('column'),
+            'decision': 'auto' if allowed else 'review_required',
+            'reason': reason,
+            'candidate_rows': impact["candidate_rows"],
+            'impact_basis': impact["basis"],
+        })
     return reviews
 
 
