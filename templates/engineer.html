@@ -58,6 +58,36 @@
           <p class="cleaner-muted">Provide both fields to check dates without changing them. Invalid calendar dates, wrong formats, and ambiguous strings will be flagged. No date conversion will be performed.</p>
         </div>
       </details>
+      {% set config = contract_config | default({}) %}
+      <details class="cleaner-fold">
+        <summary>Optional decimal, category and missing-value rules</summary>
+        <div class="cleaner-fold-body">
+          <p class="cleaner-muted">These declared rules check source values and preview candidate changes. They do not authorize rounding, mapping, imputation or placeholder replacement.</p>
+          <h3>Exact decimal check</h3>
+          <label for="decimal_column">Decimal column</label>
+          <input id="decimal_column" name="decimal_column" value="{{ config.get('decimal_column', '') }}" placeholder="e.g. price">
+          <label for="decimal_precision">Precision (total digits, 1–38)</label>
+          <input id="decimal_precision" name="decimal_precision" type="number" min="1" max="38" value="{{ config.get('decimal_precision', '') }}" placeholder="10">
+          <label for="decimal_scale">Scale (maximum fractional digits)</label>
+          <input id="decimal_scale" name="decimal_scale" type="number" min="0" max="38" value="{{ config.get('decimal_scale', '') }}" placeholder="2">
+          <p class="cleaner-muted">For example, DECIMAL(10,2) accepts exact values such as 19.99. Inexact binary floats and overflow are flagged rather than rounded.</p>
+          <h3>Category allowlist and mapping preview</h3>
+          <label for="category_column">Category column</label>
+          <input id="category_column" name="category_column" value="{{ config.get('category_column', '') }}" placeholder="e.g. status">
+          <label for="category_allowed">Allowed values (JSON array)</label>
+          <textarea id="category_allowed" name="category_allowed" rows="2" placeholder='["Active", "Closed"]'>{{ config.get('category_allowed', '') }}</textarea>
+          <label for="category_mappings">Optional mapping suggestions (JSON object)</label>
+          <textarea id="category_mappings" name="category_mappings" rows="2" placeholder='{"active":"Active"}'>{{ config.get('category_mappings', '') }}</textarea>
+          <p class="cleaner-muted">Matching is exact and case-sensitive. Mapping candidates are counted, never applied by this check.</p>
+          <h3>Missing-value policy</h3>
+          <label for="missing_column">Column to check</label>
+          <input id="missing_column" name="missing_column" value="{{ config.get('missing_column', '') }}" placeholder="e.g. region">
+          <label for="missing_placeholders">Explicit missing tokens (JSON array)</label>
+          <textarea id="missing_placeholders" name="missing_placeholders" rows="2" placeholder='["UNKNOWN", "N/A"]'>{{ config.get('missing_placeholders', '') }}</textarea>
+          <label><input type="checkbox" name="missing_required" value="true" {% if config.get('missing_required', false) %}checked{% endif %}> Column must contain a non-missing value</label>
+          <p class="cleaner-muted">Actual nulls, declared placeholders and undeclared blank strings are counted separately. No values are filled or replaced.</p>
+        </div>
+      </details>
       <div class="cleaner-form-actions">
         <button class="cleaner-primary" type="submit">Analyze &amp; validate file</button>
         <span class="cleaner-muted">Automatic operations are deliberately limited to verified safe conversions.</span>
@@ -136,6 +166,30 @@
       {% else %}
         <p>All present values matched the declared format and calendar constraints. Other business rules remain unassessed.</p>
       {% endif %}
+    </section>
+    {% endif %}
+
+    {% if result.business_contracts %}
+    <section class="cleaner-panel" aria-labelledby="business-contract-title">
+      <div class="cleaner-panel-heading">
+        <div><div class="cleaner-step">Declared rules · Read-only</div><h2 id="business-contract-title">Business rule checks</h2></div>
+        <span class="cleaner-state">{{ result.business_contracts | length }} checked</span>
+      </div>
+      <p>These checks describe the source. Their findings are separate from file integrity; no declared-rule corrections have been applied.</p>
+      {% for check in result.business_contracts %}
+      <details class="cleaner-fold" {% if check.status == "violations" %}open{% endif %}>
+        <summary>{{ check.title }} · {{ check.column }} · {{ check.status | replace("_", " ") }}</summary>
+        <div class="cleaner-fold-body">
+          <p>{{ check.detail }}</p>
+          <p><strong>{{ check.valid_rows }}</strong> conforming · <strong>{{ check.invalid_rows }}</strong> violations · <strong>{{ check.missing_rows }}</strong> actual nulls · {{ check.checked_rows }} checked</p>
+          {% if check.unverified_numeric_rows is defined %}<p>{{ check.unverified_numeric_rows }} binary numeric values could not be proven to fit without rounding.</p>{% endif %}
+          {% if check.placeholder_rows is defined %}<p>{{ check.placeholder_rows }} declared placeholder matches · {{ check.undeclared_blank_rows }} undeclared blank strings.</p>{% endif %}
+          {% if check.candidate_rows %}<p>{{ check.candidate_rows }} correction candidates (preview only). Example data-row positions: {{ check.example_candidate_rows | join(", ") }}.</p>{% endif %}
+          {% if check.example_invalid_rows %}<p>Example violation row positions: {{ check.example_invalid_rows | join(", ") }}.</p>{% endif %}
+          {% if check.status == "no_values" %}<p>No populated values were available for this check.</p>{% endif %}
+        </div>
+      </details>
+      {% endfor %}
     </section>
     {% endif %}
 
@@ -287,6 +341,9 @@
         <h2>{{ session_cleaning_summary.headline }}</h2>
         <p>{{ session_cleaning_summary.description }}</p>
         <p class="cleaner-muted">{{ session_cleaning_summary.approved_steps | default(0) }} explicitly approved rule(s), {{ session_cleaning_summary.approved_cells | default(0) }} reviewed cell edits. Business quality is not rated.</p>
+        {% for check in session_cleaning_summary.business_contracts | default([]) %}
+          <p role="status"><strong>{{ check.title }}: {{ check.status | replace("_", " ") }}</strong> · {{ check.column }} · {{ check.invalid_rows }} violations · {{ check.candidate_rows | default(0) }} candidates (preview only). No declared-rule corrections applied.</p>
+        {% endfor %}
         {% if session_cleaning_summary.date_contract %}
           <p role="status">
             <strong>Date contract: {{ session_cleaning_summary.date_contract.status | replace("_", " ") }}</strong>
