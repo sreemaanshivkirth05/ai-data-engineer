@@ -240,7 +240,7 @@ body.studio-shell .studio-theme-toggle{cursor:pointer}
   body.studio-shell .content-wrap{padding:24px 20px 30px!important}
   body.studio-shell .topbar{padding:0 20px!important}
 }
-@media(max-width:860px){
+@media(max-width:1023px){
   body.studio-shell .side-nav{transform:translateX(-101%)!important;width:244px!important;min-width:244px!important;transition:transform .18s ease!important}
   body.studio-shell.nav-open .side-nav{transform:translateX(0)!important}
   body.studio-shell .main-area{margin-left:0!important;width:100%!important}
