@@ -27,6 +27,8 @@ MAX_APPROVED_CHANGES = 10000
 SENSITIVE_TOKENS = {"password", "secret", "token", "credential", "api", "auth", "private", "key"}
 EMAIL_PATTERN = re.compile(r"(?i)[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z]{2,}")
 PHONE_PATTERN = re.compile(r"(?:\+?\d[\s().-]*){10,14}")
+SSN_PATTERN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
+CARD_PATTERN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
 FORMULA_PREFIXES = ("=", "+", "-", "@")
 ALLOWED_STEP = "trim_whitespace"
 
@@ -83,7 +85,7 @@ def _sensitive_series(column, series):
         return False
     # Even a single email/phone-like value is enough to block *reviewed* edits.
     return any(
-        bool(EMAIL_PATTERN.search(v) or PHONE_PATTERN.search(v))
+        bool(EMAIL_PATTERN.search(v) or PHONE_PATTERN.search(v) or SSN_PATTERN.search(v) or CARD_PATTERN.search(v))
         for v in values if isinstance(v, str)
     )
 
@@ -219,6 +221,7 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
         "output_path": output_path, "output_hash": output_hash,
         "policy_version": POLICY_VERSION, "created_at": utcnow(),
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
+        "audit_salt": secrets.token_hex(32),
         "steps": allowed, "approved_cells": 0, "approved_steps": 0,
     }
     connection = _db()
@@ -361,7 +364,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         log_dir = os.path.join(storage_root(), "logs")
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, run_id + "_" + uuid.uuid4().hex + ".jsonl")
-        salt = secrets.token_hex(32)
+        salt = record["audit_salt"]  # Private per-run salt enables authorized later verification.
         with open(log_path, "x", encoding="utf-8") as handle:
             for pos, old, new in edits:
                 def value_digest(v):
