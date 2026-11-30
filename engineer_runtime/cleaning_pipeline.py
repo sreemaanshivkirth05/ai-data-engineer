@@ -141,7 +141,7 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
             return False
 
     for column in expected.columns:
-        if expected[column].equals(restored[column]):
+        if not pd.api.types.is_object_dtype(expected[column]) and expected[column].equals(restored[column]):
             continue
         for row_index, (original, recovered) in enumerate(
             zip(expected[column], restored[column]), start=1
@@ -160,7 +160,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     # ── Load raw data ────────────────────────────────────────────
     budget = preflight(dataset_path)
     source_digest = source_sha256(dataset_path)
-    dataset_bundle = load_dataset(dataset_path, text_encoding=text_encoding)
+    dataset_bundle = load_dataset(dataset_path, text_encoding=text_encoding, budget=budget)
     raw_df = dataset_bundle.dataframe
 
     # Replace obvious placeholder strings with NaN before profiling
