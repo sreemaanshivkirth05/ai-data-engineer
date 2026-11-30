@@ -92,6 +92,20 @@ Open http://127.0.0.1:8000. Without Ollama, set `MODEL_PROVIDER=deterministic` t
 
 For explicit Hugging Face planning, set `MODEL_PROVIDER=huggingface` and `HF_TOKEN`. That option sends sanitized column metadata to the selected remote provider. Other legacy agents may still have separate model dependencies.
 
+## Phase 2A/2B — honest results and semantic column evidence
+
+The Cleaner now distinguishes **file integrity** from **actual applied changes** and from **unassessed business quality**. The server continues to return `status=success` for a successfully validated export for backwards compatibility, while `execution_outcome` and `cleaning_summary` expose whether data changed and how many steps remain deferred. No High/Medium/Low quality rating is inferred solely from missingness or duplicate counts.
+
+The server-rendered Cleaner page (`templates/engineer.html`) was updated **in the same backend change set**. It now presents truthful no-change/changed outcomes, applied/deferred step counts, and the read-only source diagnostics from `engineer_runtime/data_quality.py`. The planner-proposed validation checklist is labeled as suggestions rather than checks automatically executed by the validator.
+
+`engineer_runtime/column_semantics.py` provides one evidence-based classifier for both the profiler and quality diagnostics. It splits snake_case and camelCase fields into whole tokens and combines name hints with source dtype and value evidence. For example, `country` is categorical, `account_balance` is a numeric metric, `page_views` is not an age field, `update` is not inferred to be a date, and ambiguous `order_date` values stay date candidates. Classification includes an evidence statement and confidence, but **does not grant permission to modify values**. Protected/PII-like fields have their sample values suppressed in the profile.
+
+Protected-field rules now distinguish identity-bearing names from general business fields: `account_number`, `name`, `dob`, and `contactEmail` are protected, while `account_balance` and `country_code` are not misclassified as identifiers. Numeric category codes still require explicit review before any numeric cast.
+
+Regression suite: `tests/test_cleaner_semantics_and_results.py`. Run `python -m unittest discover -s tests -p 'test_*.py'`.
+
+**Still intentionally deferred:** executable user-approved transformations and dataset-bound approval identity, broader decimal representation support (`19.99` is not automatically cast), source-system business contracts, and large-scale engine changes. Phase 2A/2B does not claim 100% data accuracy.
+
 ## Phase 1 — fail-closed cleaning safety
 
 The cleaner now enforces **source-preserving, conservative defaults**. This is the first backend safety phase, not an accuracy guarantee.
