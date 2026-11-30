@@ -12,7 +12,7 @@ class DatasetProfilerAgent:
         self.df = df
 
     def run(self) -> Dict[str, Any]:
-        df = self._load_dataset().copy()
+        df = self._load_dataset()  # profiling does not mutate the input
         total_rows = max(len(df), 1)
 
         col_profiles = []
