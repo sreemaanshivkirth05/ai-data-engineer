@@ -1,13 +1,12 @@
-﻿<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Data Analyst</title>
-
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
-
-  <style>
+{% extends "layout.html" %}
+{% block title %}Data Analysis · AI Data Engineer 2.0{% endblock %}
+{% block nav_analyst %}active{% endblock %}
+{% block topbar_title %}Data Analysis{% endblock %}
+{% block topbar_subtitle %}Ask questions, analyze patterns, and generate evidence-led reports.{% endblock %}
+{% block topbar_chip %}Analysis workspace{% endblock %}
+{% block head_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
     :root{
       --bg:#f6f8fb;
       --card:#ffffff;
@@ -2053,50 +2052,10 @@
       }
     }
   </style>
-</head>
-<body>
-<div class="app-shell">
-
-  <nav class="side-nav">
-    <div class="nav-logo">
-      <div class="nav-logo-title">AI Data Platform</div>
-      <div class="nav-logo-sub">Multi-agent analytics workspace</div>
-    </div>
-
-    <div class="nav-section-label">Workspace</div>
-    <button class="nav-item" onclick="showTab('home')"><span class="nav-icon">H</span> Home</button>
-    <button class="nav-item active" id="nav-analyst" onclick="showTab('analyst')"><span class="nav-icon">A</span> Data Analysis</button>
-    <button class="nav-item" onclick="showTab('cleaner')"><span class="nav-icon">C</span> Data Cleaner</button>
-    <button class="nav-item" onclick="showTab('architecture')"><span class="nav-icon">D</span> Data Architecture</button>
-
-    <div class="nav-section-label">Dataset</div>
-    <div class="nav-dataset-pill" id="navDatasetPill" style="display:none">
-      <div class="pill-nav-label">Active dataset</div>
-      <div class="pill-nav-value" id="navDatasetName">-</div>
-      <div class="pill-nav-meta" id="navDatasetMeta"></div>
-    </div>
-
-    <div class="nav-bottom">
-      Storyboard-style analytics workspace<br />
-      Ask -> Understand -> Visualize -> Explain
-    </div>
-  </nav>
-
-  <div class="main-area">
-    <div class="topbar">
-      <div class="topbar-left">
-        <div class="topbar-title">AI Data Analyst</div>
-        <div class="topbar-subtitle">Business-first analysis, charts, and narrative from your dataset.</div>
-      </div>
-      <div class="topbar-right">
-        <div class="top-chip workspace-status">Ready Workspace ready</div>
-        <div class="top-chip">Analysis mode</div>
-      </div>
-    </div>
-
-    <div class="content-wrap">
-
-      <section class="analyst-command-center">
+{% endblock %}
+{% block content %}
+<div id="navDatasetPill" hidden aria-hidden="true"><span id="navDatasetName"></span><span id="navDatasetMeta"></span></div>
+<section class="analyst-command-center">
         <div class="command-main">
           <div class="page-eyebrow">Modern AI Analytics Workspace</div>
           <h1 class="page-title">AI Data Analyst</h1>
@@ -2211,10 +2170,6 @@
 
       <div id="results"></div>
       <div style="height:16px;"></div>
-    </div>
-  </div>
-</div>
-
 <div class="bottom-bar">
   <div class="bottom-bar-inner">
     <textarea
@@ -2228,6 +2183,7 @@
     <button class="bottom-btn" id="runBtn" onclick="runAnalysis()">Analyze -></button>
   </div>
 </div>
+
 
 <script>
   const PRELOADED_DATASET = {{ preloaded_dataset | tojson | safe if preloaded_dataset else 'null' }};
@@ -3594,8 +3550,4 @@
   window.addEventListener('resize', resizeAllCharts);
   window.addEventListener('load', initPreloadedDatasetPill);
 </script>
-</body>
-</html>
-
-
-
+{% endblock %}
