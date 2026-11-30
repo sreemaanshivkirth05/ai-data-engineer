@@ -213,9 +213,9 @@ export function App1() {
                   Business quality not rated.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
-                  {overview.latest_cleaning_run.can_approve && (
+                  {(overview.latest_cleaning_run.can_approve || overview.latest_cleaning_run.can_rollback) && (
                     <a href={workspaceHref("/clean/review")} className="inline-flex items-center gap-1.5 rounded-md border border-[#365b91] bg-[#243e61] px-3 py-2 text-xs font-semibold text-[#d9e9ff] hover:bg-[#304e74]">
-                      Review {overview.latest_cleaning_run.reviewable_steps ?? 0} eligible rule(s)
+                      {overview.latest_cleaning_run.can_rollback ? "Review history / restore" : `Review ${overview.latest_cleaning_run.reviewable_steps ?? 0} eligible rule(s)`}
                       <ArrowRight size={13} aria-hidden="true"/>
                     </a>
                   )}
