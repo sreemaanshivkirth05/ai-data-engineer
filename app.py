@@ -880,6 +880,7 @@ async def approve_cleaning_review(
     summary = dict(summary)
     summary["approved_steps"] = result["approved_steps"]
     summary["approved_cells"] = result["approved_cells"]
+    summary["output_format"] = result["output_format"]
     summary["reviewable_steps"] = result["pending_reviewable"]
     summary["can_approve"] = bool(result["pending_reviewable"])
     summary["applied_steps"] = int(summary["applied_steps"]) + 1
@@ -888,7 +889,7 @@ async def approve_cleaning_review(
     summary["status"] = "validated_pending_review" if summary["review_required_steps"] else "validated"
     summary["headline"] = "Validated output — reviewed correction applied"
     summary["description"] = (
-        f"{result['changed_cells']} text cells changed by an explicitly approved rule. "
+        f"{result['changed_cells']} cells changed by an explicitly approved rule. "
         "Declared checks describe the original source; other deferred recommendations remain unchanged."
     )
     state["latest_cleaning_run"] = summary
