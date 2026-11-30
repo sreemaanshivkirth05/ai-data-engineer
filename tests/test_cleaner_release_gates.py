@@ -101,5 +101,52 @@ class RollbackReleaseTests(unittest.TestCase):
             self.assertEqual(client.post("/clean/review/rollback", data=form).status_code, 409)
 
 
+class RetentionTests(unittest.TestCase):
+    def test_only_old_unreferenced_hash_verified_registered_data_removed(self):
+        import hashlib
+        import json
+        import sqlite3
+        import time
+        from engineer_runtime.cleaner_retention import retain_inactive
+        with tempfile.TemporaryDirectory() as folder:
+            previous = os.getcwd()
+            try:
+                os.chdir(folder)
+                Path("datasets").mkdir()
+                Path("outputs/cleaner/cleaned_files").mkdir(parents=True)
+                Path("sessions").mkdir()
+                Path("reviews").mkdir()
+                with patch.dict(os.environ, {"PRIVATE_SESSION_DIR": "sessions", "PRIVATE_CLEANING_REVIEW_DIR": "reviews"}):
+                    conn = sqlite3.connect("reviews/audit.sqlite3")
+                    conn.execute("CREATE TABLE review_state (run_id TEXT PRIMARY KEY, record_json TEXT)")
+                    past = time.time() - 40 * 86400
+                    for name in ("inactive", "active", "tampered"):
+                        file = Path("datasets") / (name + ".csv")
+                        file.write_text("a\n1\n")
+                        os.utime(file, (past, past))
+                        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+                        if name == "tampered":
+                            digest = "wrong"
+                        record = {"created_at": "2000-01-01T00:00:00+00:00", "source_path": str(file),
+                                  "retention_files": {str(file): digest}, "steps": [], "token_hash": "test"}
+                        conn.execute("INSERT INTO review_state VALUES (?,?)", (name, json.dumps(record)))
+                    conn.commit()
+                    conn.close()
+                    Path("sessions/current.json").write_text(json.dumps({"shared_dataset": {"path": "datasets/active.csv"}}))
+                    result = retain_inactive()
+                    self.assertEqual(result["eligible_files"], 1)
+                    self.assertTrue(Path("datasets/inactive.csv").exists())
+                    result = retain_inactive(apply=True)
+                    self.assertEqual(result["deleted_files"], 1)
+                    self.assertFalse(Path("datasets/inactive.csv").exists())
+                    self.assertTrue(Path("datasets/active.csv").exists())
+                    self.assertTrue(Path("datasets/tampered.csv").exists())
+                    conn = sqlite3.connect("reviews/audit.sqlite3")
+                    self.assertEqual(conn.execute("SELECT files_removed FROM retention_events").fetchone()[0], 1)
+                    conn.close()
+            finally:
+                os.chdir(previous)
+
+
 if __name__ == "__main__":
     unittest.main()
