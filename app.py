@@ -476,6 +476,8 @@ def build_architecture_markdown(report: Dict[str, Any]) -> str:
 @app.get("/")
 async def home(request: Request):
     ensure_session_id(request)
+    if os.path.isfile("frontend/dist/index.html"):
+        return RedirectResponse("/studio/", status_code=307)
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -489,6 +491,8 @@ async def home(request: Request):
 @app.get("/home")
 async def home_alt(request: Request):
     ensure_session_id(request)
+    if os.path.isfile("frontend/dist/index.html"):
+        return RedirectResponse("/studio/", status_code=307)
     return templates.TemplateResponse(
         request,
         "home.html",
