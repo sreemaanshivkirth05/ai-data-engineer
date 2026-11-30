@@ -18,6 +18,7 @@ from engineer_runtime.output_safety import spreadsheet_formula_columns
 from engineer_runtime.column_semantics import classify_column
 from engineer_runtime.sensitive_data import has_sensitive_text
 from engineer_runtime.date_contracts import evaluate_date_contract
+from engineer_runtime.business_contracts import evaluate_business_contracts
 
 
 def preview_records(df: pd.DataFrame):
@@ -150,7 +151,7 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
                 )
 
 
-def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig", date_column: str = "", date_format: str = ""):
+def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", text_encoding: str = "utf-8-sig", date_column: str = "", date_format: str = "", business_contracts: dict | None = None):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
@@ -163,6 +164,10 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     working_df = raw_df.copy()
     # An explicit source contract reports violations but NEVER mutates data.
     date_contract = evaluate_date_contract(working_df, date_column, date_format)
+    contract_results = evaluate_business_contracts(working_df, business_contracts)
+    contract_columns = {item['column'] for item in contract_results}
+    if date_contract:
+        contract_columns.add(date_contract['column'])
     quality_diagnostics = diagnose_dataframe(working_df)
 
     # ── Profile the working (pre-clean) dataframe ────────────────
@@ -178,8 +183,14 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     # Deterministically identify review-only text whitespace issues even when
     # the LLM planner overlooks them. No automatic execution is granted.
     from engineer_runtime.review_approvals import propose_whitespace_rules
-    whitespace_suggestions = propose_whitespace_rules(working_df)
+    whitespace_suggestions = [step for step in propose_whitespace_rules(working_df)
+                              if step['column'] not in contract_columns]
     plan.setdefault("cleaning_steps", []).extend(whitespace_suggestions)
+    # Declared source checks are read-only: even policy-safe casts must not
+    # change their columns or invalidate the findings later through review.
+    for step in plan['cleaning_steps']:
+        if isinstance(step, dict) and step.get('column') in contract_columns:
+            step['contract_read_only'] = True
 
     # ── Execute cleaning steps ───────────────────────────────────
     cleaning_preview = preview_plan(working_df, plan.get("cleaning_steps", []))
@@ -189,6 +200,10 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     )
 
     validation = validate_result(working_df, cleaned_df, execution_log)
+    for column in contract_columns:
+        if not working_df[column].equals(cleaned_df[column]):
+            validation["passed"] = False
+            validation["errors"].append("A read-only contract column was changed")
     audit = audit_record(plan.get("cleaning_steps", []), execution_log, validation)
 
     # Fail closed: never publish partial or invalid transformations, even when
@@ -301,6 +316,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "dataset_profile":         dataset_profile,
         "quality_diagnostics":     quality_diagnostics,
         "date_contract":           date_contract,
+        "business_contracts":      contract_results,
         "source_warnings":         dataset_bundle.warnings,
         "output_format":          result_ext.lstrip("."),
         "text_encoding":          text_encoding,
