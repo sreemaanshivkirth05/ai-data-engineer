@@ -35,16 +35,70 @@ def approved_steps(frame, steps, approvals=None):
 
 
 def validate_result(before, after, execution_log):
-    """Check row counts, schema changes and execution failures."""
-    return {
-        'rows_before': int(len(before)),
-        'rows_after': int(len(after)),
-        'columns_preserved': list(before.columns) == list(after.columns),
-        'failed_steps': sum(x.get('status') == 'failed' for x in execution_log),
-        'review_required_steps': sum(x.get('status') == 'review_required' for x in execution_log),
-        'applied_steps': sum(x.get('status') == 'applied' for x in execution_log),
-    }
+    """Enforce invariants before any output may be published.
 
+    Review-required steps are deferred, not validation failures. An actually
+    failed mutation, changed key, new null, changed row/schema, or mutation
+    outside a verified automatic action is a hard validation failure.
+    """
+    from engineer_runtime.cleaning_policy import is_identifier
+    import pandas as pd
+
+    errors = []
+    same_schema = list(before.columns) == list(after.columns)
+    same_rows = len(before) == len(after)
+    if not same_rows:
+        errors.append("Row count changed without an authorized row operation")
+    if not same_schema:
+        errors.append("Column names or order changed")
+    if not before.index.equals(after.index):
+        errors.append("Row order or index changed")
+
+    failed = sum(x.get("status") == "failed" for x in execution_log)
+    review = sum(x.get("status") == "review_required" for x in execution_log)
+    applied = sum(x.get("status") == "applied" for x in execution_log)
+    if failed:
+        errors.append(f"{failed} cleaning steps failed; output cannot be published")
+    if any(x.get("status") not in {"applied", "review_required"} for x in execution_log):
+        errors.append("Unknown or skipped steps were not successfully authorized")
+
+    approved_columns = {
+        x.get("column")
+        for x in execution_log
+        if x.get("status") == "applied" and x.get("action") == "cast_type"
+    }
+    if any(x.get("status") == "applied" and x.get("action") != "cast_type" for x in execution_log):
+        errors.append("An unapproved mutation type was executed")
+    protected_columns = []
+    changed_columns = []
+    if same_schema and same_rows and before.index.equals(after.index):
+        for column in before.columns:
+            original, result = before[column], after[column]
+            if is_identifier(column, original):
+                protected_columns.append(str(column))
+                if not original.equals(result):
+                    errors.append(f"Protected column changed: {column}")
+            # No missing value may be introduced by a safe cast.
+            introduced_null = int((original.notna() & result.isna()).sum())
+            if introduced_null:
+                errors.append(f"New missing values in {column}: {introduced_null}")
+            if not original.equals(result):
+                changed_columns.append(str(column))
+                if column not in approved_columns:
+                    errors.append(f"Column changed without an approved safe cast: {column}")
+
+    return {
+        "passed": not errors,
+        "errors": errors,
+        "rows_before": int(len(before)),
+        "rows_after": int(len(after)),
+        "columns_preserved": same_schema,
+        "protected_columns": protected_columns,
+        "changed_columns": changed_columns,
+        "failed_steps": failed,
+        "review_required_steps": review,
+        "applied_steps": applied,
+    }
 
 def audit_record(steps, execution_log, validation):
     """Record operation metadata without storing row-level personal information."""
