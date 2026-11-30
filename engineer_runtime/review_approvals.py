@@ -1,0 +1,441 @@
+"""Session-bound, review-only whitespace cleaning with durable audit metadata.
+
+Security scope: this is an *anonymous browser session* approval, NOT an
+authenticated enterprise approver. Review only ASCII outer spaces, never
+protected/sensitive fields; no imputation, date guessing, clipping or deletion.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from engineer_runtime.cleaning_policy import is_identifier, column_tokens
+from engineer_runtime.column_semantics import classify_column
+from engineer_runtime.cleaning_pipeline import source_sha256, verify_serialized_output
+from data_access.loaders import load_dataset, save_dataframe
+
+POLICY_VERSION = "review-whitespace-v1"
+MAX_APPROVED_CHANGES = 10000
+SENSITIVE_TOKENS = {"password", "secret", "token", "credential", "api", "auth", "private", "key"}
+EMAIL_PATTERN = re.compile(r"(?i)[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z]{2,}")
+PHONE_PATTERN = re.compile(r"(?:\+?\d[\s().-]*){10,14}")
+FORMULA_PREFIXES = ("=", "+", "-", "@")
+ALLOWED_STEP = "trim_whitespace"
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def storage_root():
+    return os.path.abspath(os.getenv("PRIVATE_CLEANING_REVIEW_DIR", "private/cleaning_reviews"))
+
+
+def _review_id(value):
+    return str(uuid.UUID(str(value)))
+
+
+def manifest_path(run_id):
+    return os.path.join(storage_root(), _review_id(run_id) + ".json")
+
+
+def _session_digest(session_id):
+    return hashlib.sha256(str(session_id).encode("utf-8")).hexdigest()
+
+
+def _canonical_step(step):
+    return {
+        "action": step["action"],
+        "column": step["column"],
+        "parameters": step.get("parameters") or {},
+    }
+
+
+def bound_fingerprint(step, run_id, source_sha256_value, session_id):
+    """A rule is identified by exact parameters AND its run, file and policy."""
+    payload = {
+        "run_id": _review_id(run_id),
+        "source_sha256": source_sha256_value,
+        "session_digest": _session_digest(session_id),
+        "policy": POLICY_VERSION,
+        "step": _canonical_step(step),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _sensitive_series(column, series):
+    if is_identifier(column) or set(column_tokens(column)) & SENSITIVE_TOKENS:
+        return True
+    classification = classify_column(column, series)
+    if classification["protected"] or classification["possible_pii"]:
+        return True
+    values = series.dropna()
+    if values.empty:
+        return False
+    # Even a single email/phone-like value is enough to block *reviewed* edits.
+    return any(
+        bool(EMAIL_PATTERN.search(v) or PHONE_PATTERN.search(v))
+        for v in values if isinstance(v, str)
+    )
+
+
+def _trim_pairs(frame, column):
+    """Derive exact non-destructive candidates without changing any source."""
+    if column not in frame.columns or list(frame.columns).count(column) != 1:
+        raise ValueError("Review column is unavailable or ambiguous")
+    series = frame[column]
+    if not (pd.api.types.is_string_dtype(series) or series.dtype == object):
+        raise ValueError("Whitespace review requires a text column")
+    if _sensitive_series(column, series):
+        raise ValueError("Sensitive or protected columns cannot be changed by whitespace review")
+    edits = []
+    for position, original in enumerate(series):
+        if pd.isna(original):
+            continue
+        if not isinstance(original, str):
+            raise ValueError("Mixed-type columns require an explicit contract")
+        new = original.strip(" ")
+        if new == original or new == "":
+            continue   # Empty/whitespace-only values need a distinct rule.
+        if new.startswith(FORMULA_PREFIXES):
+            raise ValueError("Potential spreadsheet formulas cannot be exposed by trimming")
+        edits.append((position, original, new))
+        if len(edits) > MAX_APPROVED_CHANGES:
+            raise ValueError("Review exceeds the per-step change limit")
+    return edits
+
+
+def propose_whitespace_rules(frame, max_columns=8):
+    """Generate review-only deterministic suggestions; never execute them."""
+    rules = []
+    for column in frame.columns:
+        if len(rules) >= max_columns:
+            break
+        if is_identifier(column):
+            continue
+        try:
+            edits = _trim_pairs(frame, column)
+        except (ValueError, TypeError):
+            continue
+        if edits:
+            rules.append({
+                "action": ALLOWED_STEP,
+                "column": str(column),
+                "parameters": {"mode": "outer_spaces", "policy_version": POLICY_VERSION},
+                "reason": f"{len(edits)} text cells have outer spaces; explicit review required",
+            })
+    return rules
+
+
+def _preview(frame, column, limit=5):
+    edits = _trim_pairs(frame, column)
+    return {
+        "candidate_cells": len(edits),
+        "examples": [
+            {"row": pos + 1, "before": json.dumps(old, ensure_ascii=True),
+             "after": json.dumps(new, ensure_ascii=True)}
+            for pos, old, new in edits[:limit]
+        ],
+    }
+
+
+def _db():
+    os.makedirs(storage_root(), exist_ok=True)
+    connection = sqlite3.connect(os.path.join(storage_root(), "audit.sqlite3"), timeout=15)
+    connection.execute("PRAGMA busy_timeout=15000")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS runs (
+          run_id TEXT PRIMARY KEY, session_digest TEXT NOT NULL,
+          source_hash TEXT NOT NULL, initial_output_hash TEXT NOT NULL,
+          policy_version TEXT NOT NULL, created_at TEXT NOT NULL,
+          proposed_steps INTEGER NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS approval_events (
+          event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id TEXT NOT NULL, occurred_at TEXT NOT NULL,
+          actor_kind TEXT NOT NULL, session_digest TEXT NOT NULL,
+          rule_fingerprint TEXT NOT NULL, source_hash TEXT NOT NULL,
+          before_output_hash TEXT NOT NULL, after_output_hash TEXT NOT NULL,
+          changed_cells INTEGER NOT NULL, change_log_path TEXT NOT NULL,
+          policy_version TEXT NOT NULL,
+          UNIQUE(run_id, rule_fingerprint)
+        )
+    """)
+    return connection
+
+
+def _atomic_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    pending = path + "." + uuid.uuid4().hex + ".tmp"
+    try:
+        with open(pending, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=True, indent=2)
+        os.replace(pending, path)
+    finally:
+        if os.path.exists(pending):
+            os.remove(pending)
+
+
+def register_review(run_id, session_id, source_path, output_path, steps, source_hash):
+    """Store the server-created allowlist and a one-time secret hash."""
+    run_id = _review_id(run_id)
+    if source_sha256(source_path) != source_hash:
+        raise ValueError("Source changed before registering review")
+    output_hash = source_sha256(output_path)
+    frame = load_dataset(output_path).dataframe
+    allowed = []
+    seen = set()
+    for item in steps:
+        if item.get("action") != ALLOWED_STEP:
+            continue
+        step = _canonical_step(item)
+        if step["parameters"] != {"mode": "outer_spaces", "policy_version": POLICY_VERSION}:
+            continue
+        try:
+            if not _trim_pairs(frame, step["column"]):
+                continue
+        except (ValueError, TypeError):
+            continue
+        fp = bound_fingerprint(step, run_id, source_hash, session_id)
+        if fp in seen:
+            continue
+        seen.add(fp)
+        allowed.append({"step": step, "fingerprint": fp, "status": "pending"})
+    token = secrets.token_urlsafe(32)
+    record = {
+        "run_id": run_id, "session_digest": _session_digest(session_id),
+        "source_path": source_path, "source_hash": source_hash,
+        "output_path": output_path, "output_hash": output_hash,
+        "policy_version": POLICY_VERSION, "created_at": utcnow(),
+        "token_hash": hashlib.sha256(token.encode()).hexdigest(),
+        "steps": allowed, "approved_cells": 0, "approved_steps": 0,
+    }
+    connection = _db()
+    try:
+        connection.execute(
+            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (run_id, record["session_digest"], source_hash, output_hash,
+             POLICY_VERSION, record["created_at"], len(allowed)),
+        )
+        _atomic_json(manifest_path(run_id), record)
+        connection.commit()
+    finally:
+        connection.close()
+    return {"token": token, "reviewable_steps": len(allowed)}
+
+
+def _read_manifest(run_id, session_id):
+    path = manifest_path(run_id)
+    if not os.path.isfile(path):
+        raise ValueError("Review run unavailable")
+    with open(path, encoding="utf-8") as handle:
+        record = json.load(handle)
+    if record.get("session_digest") != _session_digest(session_id):
+        raise ValueError("Review belongs to a different browser session")
+    if record.get("policy_version") != POLICY_VERSION:
+        raise ValueError("Review policy version changed; rerun cleaning")
+    return record
+
+
+def review_page_data(run_id, session_id, token):
+    """Calculate examples fresh in-memory; no source values stored in audit."""
+    record = _read_manifest(run_id, session_id)
+    if not token or not secrets.compare_digest(
+        hashlib.sha256(token.encode()).hexdigest(), record["token_hash"]
+    ):
+        raise ValueError("Review session token is missing or stale")
+    current = record["output_path"]
+    if source_sha256(record["source_path"]) != record["source_hash"]:
+        raise ValueError("Source changed since planning")
+    if source_sha256(current) != record["output_hash"]:
+        raise ValueError("Validated output changed since planning")
+    frame = load_dataset(current).dataframe
+    choices = []
+    for item in record["steps"]:
+        if item["status"] != "pending":
+            continue
+        try:
+            preview = _preview(frame, item["step"]["column"])
+        except (ValueError, TypeError):
+            continue
+        if preview["candidate_cells"]:
+            choices.append({
+                "column": item["step"]["column"],
+                "fingerprint": item["fingerprint"],
+                **preview,
+            })
+    return {
+        "run_id": record["run_id"], "choices": choices,
+        "approved_steps": record["approved_steps"],
+        "approved_cells": record["approved_cells"],
+        "policy_version": POLICY_VERSION,
+    }
+
+
+def _validate_trim(original, modified, column, edits):
+    if len(original) != len(modified) or list(original.columns) != list(modified.columns):
+        raise ValueError("Reviewed operation unexpectedly changed rows or schema")
+    if not original.index.equals(modified.index):
+        raise ValueError("Reviewed operation changed row indexes")
+    expected = {position: new for position, old, new in edits}
+    for name in original.columns:
+        if name == column:
+            for pos, (old, current) in enumerate(zip(original[name], modified[name])):
+                if pos in expected:
+                    if current != expected[pos]:
+                        raise ValueError("Reviewed operation changed an unexpected value")
+                elif not ((pd.isna(old) and pd.isna(current)) or old == current):
+                    raise ValueError("Reviewed operation changed an unapproved cell")
+        elif not original[name].equals(modified[name]):
+            raise ValueError("Reviewed operation changed a different column")
+    if not original.isna().equals(modified.isna()):
+        raise ValueError("Reviewed operation changed missing-value locations")
+
+
+def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
+    """Apply one reviewed step once, with SQLite serialization and hash checks."""
+    run_id = _review_id(run_id)
+    connection = _db()
+    pending_path = None
+    new_path = None
+    log_path = None
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        record = _read_manifest(run_id, session_id)
+        digest = hashlib.sha256((token or "").encode()).hexdigest()
+        if not token or not secrets.compare_digest(digest, record["token_hash"]):
+            raise ValueError("Review token expired or invalid")
+        if current_dataset_path != record["output_path"]:
+            raise ValueError("Dataset changed since review; rerun cleaning")
+        item = next((i for i in record["steps"] if i["fingerprint"] == fingerprint), None)
+        if item is None or item["status"] != "pending":
+            raise ValueError("Unknown or previously approved rule")
+        step = item["step"]
+        if (step["action"] != ALLOWED_STEP or
+            step["parameters"] != {"mode": "outer_spaces", "policy_version": POLICY_VERSION}):
+            raise ValueError("Rule is not allowed by current policy")
+        if fingerprint != bound_fingerprint(step, run_id, record["source_hash"], session_id):
+            raise ValueError("Rule fingerprint mismatch")
+        if source_sha256(record["source_path"]) != record["source_hash"]:
+            raise ValueError("Source changed; approval blocked")
+        if source_sha256(record["output_path"]) != record["output_hash"]:
+            raise ValueError("Validated output changed; approval blocked")
+
+        before = load_dataset(record["output_path"]).dataframe
+        column = step["column"]
+        edits = _trim_pairs(before, column)
+        if not edits:
+            raise ValueError("No eligible changes remain for this rule")
+        after = before.copy()
+        idx = [before.index[pos] for pos, _, _ in edits]
+        after.loc[idx, column] = [new for _, _, new in edits]
+        _validate_trim(before, after, column, edits)
+
+        stem, extension = os.path.splitext(record["output_path"])
+        new_path = stem + "_review_" + uuid.uuid4().hex + extension
+        pending_path = stem + "_pending_" + uuid.uuid4().hex + extension
+        saved = save_dataframe(after, pending_path)
+        if saved != pending_path:
+            raise ValueError("Output format changed during review")
+        verify_serialized_output(after, pending_path)
+        if source_sha256(record["source_path"]) != record["source_hash"]:
+            raise ValueError("Source changed during review")
+        if source_sha256(record["output_path"]) != record["output_hash"]:
+            raise ValueError("Output changed during review")
+        os.replace(pending_path, new_path)
+        pending_path = None
+        new_hash = source_sha256(new_path)
+
+        # Audit includes per-cell indices and salted value digests, NEVER raw PII.
+        log_dir = os.path.join(storage_root(), "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, run_id + "_" + uuid.uuid4().hex + ".jsonl")
+        salt = secrets.token_hex(32)
+        with open(log_path, "x", encoding="utf-8") as handle:
+            for pos, old, new in edits:
+                def value_digest(v):
+                    return hashlib.sha256((salt + "\x00" + v).encode("utf-8")).hexdigest()
+                handle.write(json.dumps({
+                    "row": pos + 1, "column": column,
+                    "before_digest": value_digest(old), "after_digest": value_digest(new),
+                    "rule_fingerprint": fingerprint, "policy_version": POLICY_VERSION,
+                }, ensure_ascii=True) + "\n")
+
+        connection.execute("""
+            INSERT INTO approval_events
+            (run_id, occurred_at, actor_kind, session_digest, rule_fingerprint,
+             source_hash, before_output_hash, after_output_hash, changed_cells,
+             change_log_path, policy_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            run_id, utcnow(), "anonymous_session", record["session_digest"],
+            fingerprint, record["source_hash"], record["output_hash"], new_hash,
+            len(edits), log_path, POLICY_VERSION,
+        ))
+        item["status"] = "applied"
+        record["approved_steps"] += 1
+        record["approved_cells"] += len(edits)
+        record["output_path"] = new_path
+        record["output_hash"] = new_hash
+        next_token = secrets.token_urlsafe(32)
+        record["token_hash"] = hashlib.sha256(next_token.encode()).hexdigest()
+        _atomic_json(manifest_path(run_id), record)
+        connection.commit()
+        return {
+            "output_path": new_path,
+            "changed_cells": len(edits),
+            "approved_steps": record["approved_steps"],
+            "approved_cells": record["approved_cells"],
+            "pending_reviewable": sum(item["status"] == "pending" for item in record["steps"]),
+            "token": next_token,
+        }
+    except Exception:
+        connection.rollback()
+        # On failure, leave the previously validated dataset selected.
+        if new_path and os.path.isfile(new_path):
+            try:
+                os.remove(new_path)
+            except OSError:
+                pass
+        if log_path and os.path.isfile(log_path):
+            try:
+                os.remove(log_path)
+            except OSError:
+                pass
+        raise
+    finally:
+        connection.close()
+        if pending_path and os.path.isfile(pending_path):
+            try:
+                os.remove(pending_path)
+            except OSError:
+                pass
+
+
+def list_run_events(run_id, session_id):
+    record = _read_manifest(run_id, session_id)
+    connection = _db()
+    try:
+        rows = connection.execute(
+            """SELECT occurred_at, actor_kind, changed_cells, rule_fingerprint,
+                      policy_version FROM approval_events WHERE run_id = ?
+               ORDER BY event_id ASC""", (_review_id(run_id),),
+        ).fetchall()
+    finally:
+        connection.close()
+    return [
+        {"at": row[0], "actor": row[1], "changed_cells": row[2],
+         "fingerprint": row[3][:16], "policy_version": row[4]}
+        for row in rows
+    ]
