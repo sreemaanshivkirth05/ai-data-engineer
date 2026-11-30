@@ -70,6 +70,7 @@ export type CleaningRunStatus = {
   converted_cells?: number;
   execution_engine?: string;
   output_format?: string | null;
+  resource_usage?: {rows: number; columns: number; dataframe_bytes: number; engine: string; limits: Record<string, number>} | null;
   date_contract?: DateContractResult | null;
   business_contracts?: BusinessContractResult[];
   spreadsheet_risk_detected?: boolean;
