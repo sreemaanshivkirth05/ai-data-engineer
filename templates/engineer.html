@@ -107,8 +107,8 @@
           <p class="cleaner-muted">Enter at least one bound if you choose a column. Values outside your declared bounds are reported, never clipped or deleted.</p>
         </div>
       </details>
-      <label><input type="checkbox" name="enable_reviewed_corrections" value="true" {% if config.get("enable_reviewed_corrections", false) %}checked{% endif %}> Offer reviewed category mappings and explicit date normalization where eligible</label>
-      <p class="cleaner-muted">Source checks stay read-only during this run. If enabled, review exact mappings or valid dates converted to ISO separately. Invalid dates are unchanged. Review is disabled in production until authenticated permissions exist.</p>
+      <label><input type="checkbox" name="enable_reviewed_corrections" value="true" {% if config.get("enable_reviewed_corrections", false) %}checked{% endif %}> Offer reviewed category, date, fixed-decimal and placeholder corrections where eligible</label>
+      <p class="cleaner-muted">Source checks stay read-only during this run. If enabled, review exact category mappings, valid dates converted to ISO, exact fixed-point decimals, or declared placeholders replaced with null. Decimal and placeholder corrections publish Parquet; invalid dates are unchanged and values are never guessed. Review is disabled in production until authenticated permissions exist.</p>
       <div class="cleaner-form-actions">
         <button class="cleaner-primary" type="submit">Analyze &amp; validate file</button>
         <span class="cleaner-muted">Automatic operations are deliberately limited to verified safe conversions.</span>
@@ -234,10 +234,10 @@
         <span class="cleaner-muted">{{ ui.review_required_steps }} pending · {{ ui.applied_steps }} applied</span>
       </div>
       {% if ui.review_required_steps %}
-        <p>These suggested transformations require review and were <strong>not executed</strong>. Only eligible text corrections have an explicit session-bound approval workflow; other suggestions remain deferred.</p>
+        <p>These suggested transformations require review and were <strong>not executed</strong>. Only eligible declared corrections have an explicit session-bound approval workflow; other suggestions remain deferred.</p>
         {% if ui.can_approve %}
           <div class="cleaner-actions">
-            <a class="cleaner-primary" href="/clean/review">{% if config.get("enable_reviewed_corrections") %}Review {{ ui.reviewable_steps }} eligible text correction(s){% else %}Review {{ ui.reviewable_steps }} safe whitespace rule(s){% endif %}</a>
+            <a class="cleaner-primary" href="/clean/review">{% if config.get("enable_reviewed_corrections") %}Review {{ ui.reviewable_steps }} eligible correction(s){% else %}Review {{ ui.reviewable_steps }} safe whitespace rule(s){% endif %}</a>
           </div>
         {% endif %}
         <div class="cleaner-table-scroll">
@@ -380,7 +380,7 @@
           <p>Planner: {{ session_cleaning_summary.planner_status.mode }}{% if session_cleaning_summary.planner_status.requested_ai and session_cleaning_summary.planner_status.mode != "ai" %} (fallback){% endif %} · {{ session_cleaning_summary.planner_status.omitted_steps }} steps omitted by limit.</p>
         {% endif %}
         {% for check in session_cleaning_summary.business_contracts | default([]) %}
-          <p role="status"><strong>{{ check.title }}: {{ check.status | replace("_", " ") }}</strong> · {{ check.column }} · {{ check.invalid_rows }} violations · {{ check.candidate_rows | default(0) }} candidates (preview only). No declared-rule corrections applied.</p>
+          <p role="status"><strong>{{ check.title }}: {{ check.status | replace("_", " ") }}</strong> · {{ check.column }} · {{ check.invalid_rows }} violations · {{ check.candidate_rows | default(0) }} candidates (preview only). Source check before any separately approved edits.</p>
         {% endfor %}
         {% if session_cleaning_summary.date_contract %}
           <p role="status">
@@ -390,7 +390,7 @@
             · {{ session_cleaning_summary.date_contract.valid_rows }} valid
             · {{ session_cleaning_summary.date_contract.invalid_rows }} invalid
             · {{ session_cleaning_summary.date_contract.missing_rows }} missing.
-            No dates were changed.
+            Source check; subsequent approved edits may be reflected in the downloaded output.
           </p>
         {% endif %}
         {% if session_cleaning_summary.can_approve %}
