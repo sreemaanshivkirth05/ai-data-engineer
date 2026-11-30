@@ -1,6 +1,8 @@
 import csv
 import json
 import os
+import re
+from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
@@ -89,31 +91,55 @@ def _check_column_labels(labels) -> None:
         raise ValueError("Duplicate column labels require explicit resolution.")
 
 
+_NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
+_CANONICAL_LEXEME = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]*[1-9])?$")
+
+
+def _must_preserve_numeric_text(value: str) -> bool:
+    """Detect values whose original lexical/decimal precision matters."""
+    if not value or not _NUMERIC_LEXEME.fullmatch(value.strip()):
+        return False
+    if value != value.strip() or not _CANONICAL_LEXEME.fullmatch(value):
+        return True
+    try:
+        precise = Decimal(value)
+        if len(precise.as_tuple().digits) > 15:
+            return True
+        if "." in value and Decimal.from_float(float(value)) != precise:
+            return True
+    except (InvalidOperation, ValueError, OverflowError):
+        return True
+    return False
+
+
 def _read_delimited_preserving_keys(path: str, sep: str) -> pd.DataFrame:
-    # Read with strict CSV semantics before pandas can automatically mangle
-    # duplicate headers, pad missing cells or discard malformed records.
+    # Strictly scan every record before pandas can mangle duplicate headers,
+    # pad incomplete rows or coerce lexical values like 0012 and 10.50.
     with open(path, "r", encoding="utf-8-sig", newline="") as source:
         reader = csv.reader(source, delimiter=sep, strict=True)
         try:
             headers = next(reader)
             _check_column_labels(headers)
+            force_text = {name for name in headers if is_identifier(name)}
             for record_number, row in enumerate(reader, start=2):
-                if not row:  # pandas skips blank physical lines by default
+                if not row:
                     continue
                 if len(row) != len(headers):
                     raise ValueError(
                         f"Delimited record {record_number} has {len(row)} fields; "
                         f"expected {len(headers)}."
                     )
+                for name, value in zip(headers, row):
+                    if name not in force_text and _must_preserve_numeric_text(value):
+                        force_text.add(name)
         except csv.Error as error:
             raise ValueError(f"Malformed delimited file: {error}") from error
         except StopIteration as error:
             raise ValueError("Dataset has no header row.") from error
-    # Don't infer identifier types; 00123 must remain 00123.
-    key_types = {col: "string" for col in headers if is_identifier(col)}
     return pd.read_csv(
-        path, sep=sep, dtype=key_types, encoding="utf-8-sig",
-        keep_default_na=False, na_values=[""], on_bad_lines="error"
+        path, sep=sep, dtype={name: "string" for name in force_text},
+        encoding="utf-8-sig", keep_default_na=False, na_values=[""],
+        on_bad_lines="error"
     )
 
 
