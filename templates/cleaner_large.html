@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block title %}Large dataset validation · Data Cleaner{% endblock %}
+{% block nav_engineer %}active{% endblock %}
+{% block topbar_title %}Data Cleaner{% endblock %}
+{% block topbar_subtitle %}Disk-backed validation for larger CSV and TSV datasets{% endblock %}
+{% block head_scripts %}<link rel="stylesheet" href="/static/cleaner-simple.css" />{% endblock %}
+{% block content %}
+<div class="cleaner-simple">
+  <header class="cleaner-page-header"><h1>Large dataset validation</h1><p>Scan complete files without loading them into a dataframe. This mode validates text records and exports a row-position quarantine index. It does not clean, delete, or replace the active shared dataset. No AI is used.</p></header>
+  <div class="cleaner-actions"><a class="cleaner-secondary" href="/clean">Back to standard Cleaner</a></div>
+  {% if error %}<section class="cleaner-panel" role="alert"><h2>Scan rejected</h2><p>{{ error }}</p><p>Previous successful report, if any, is unchanged.</p></section>{% endif %}
+  <section class="cleaner-panel"><h2>Configure scan</h2>
+    <p class="cleaner-muted">Limits: {{ limits.file_bytes // 1048576 }} MiB, {{ limits.rows }} rows, {{ limits.columns }} columns, {{ limits.cells }} cells. Disk-backed key checks have a separate storage budget.</p>
+    <form action="/clean/large" method="post" enctype="multipart/form-data" class="cleaner-form">
+      <label for="stream_file">CSV / TSV file</label><input type="file" id="stream_file" name="dataset" accept=".csv,.tsv" required>
+      <label for="stream_separator">Separator</label><select name="separator" id="stream_separator"><option value=",">Comma</option><option value=";">Semicolon</option><option value="tab">Tab</option><option value="|">Pipe</option></select>
+      <label for="stream_encoding">Encoding</label><select name="text_encoding" id="stream_encoding"><option value="utf-8-sig">UTF-8</option><option value="latin-1">Latin-1</option></select>
+      <label for="stream_keys">Optional exact business-key columns (JSON array)</label><textarea name="business_keys" id="stream_keys" rows="2" placeholder='["order_id","line_number"]'></textarea>
+      <label for="stream_range">Optional numeric column</label><input type="text" name="range_column" id="stream_range" placeholder="quantity">
+      <label for="stream_min">Minimum</label><input type="text" name="range_min" id="stream_min">
+      <label for="stream_max">Maximum</label><input type="text" name="range_max" id="stream_max">
+      <button type="submit" class="cleaner-primary">Scan and create quarantine index</button>
+    </form>
+  </section>
+  {% if scan %}
+  <section class="cleaner-panel" role="status"><h2>Last successful scan</h2>
+    <div class="cleaner-stats"><div><strong>{{ scan.rows }}</strong><span>Rows scanned</span></div><div><strong>{{ scan.columns }}</strong><span>Columns</span></div><div><strong>{{ scan.empty_cells }}</strong><span>Empty text cells</span></div><div><strong>{{ scan.quarantine_rows }}</strong><span>Flagged rows</span></div></div>
+    <p>{% if scan.key_check_enabled %}{{ scan.duplicate_groups }} repeated key groups · {{ scan.duplicate_key_rows }} repeated-key rows · {{ scan.missing_key_rows }} missing-key rows.{% else %}No key check configured.{% endif %}</p>
+    <p>{% if scan.range_check_enabled %}{{ scan.range_violations }} numeric range or parsing violations.{% else %}No range check configured.{% endif %}</p>
+    <p>Row positions and reason codes only. No source values are included; flagged rows have not been deleted or moved.</p>
+    <a class="cleaner-secondary" href="/clean/large/report">Download quarantine index (CSV)</a>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
