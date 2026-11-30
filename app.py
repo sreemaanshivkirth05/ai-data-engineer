@@ -13,7 +13,7 @@ from typing import Optional, Dict, Any
 from fastapi import FastAPI, UploadFile, File, Form, Request
 from engineer_runtime.cleaning_contract import build_cleaning_run_status, build_failed_cleaning_run
 from engineer_runtime.review_approvals import (
-    register_review, review_page_data, approve_trim, list_run_events, POLICY_VERSION,
+    register_review, review_page_data, approve_trim, rollback_review, list_run_events, POLICY_VERSION,
 )
 from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -875,9 +875,9 @@ async def approve_cleaning_review(
         return PlainTextResponse("Approval blocked: " + str(error), status_code=409)
     # The output changed and passed round-trip validation. Update the session
     # dataset so download/analysis and React point to the reviewed version.
-    set_current_shared_dataset(request, result["output_path"], source="cleaner_output")
-    state = load_session_state(request)
+    state["shared_dataset"] = build_dataset_meta(result["output_path"], source="cleaner_output")
     summary = dict(summary)
+    summary["can_rollback"] = True
     summary["approved_steps"] = result["approved_steps"]
     summary["approved_cells"] = result["approved_cells"]
     summary["output_format"] = result["output_format"]
@@ -901,6 +901,42 @@ async def approve_cleaning_review(
 # ======================================================
 # CLEANING ENDPOINTS
 # ======================================================
+
+@app.post("/clean/review/rollback")
+async def restore_cleaning_review(
+    request: Request,
+    run_id: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    state = load_session_state(request)
+    current = state.get("shared_dataset") or {}
+    summary = dict(state.get("latest_cleaning_run") or {})
+    if (confirm != "yes" or run_id != state.get("review_run_id")
+            or run_id != summary.get("run_id") or review_token != state.get("review_token")
+            or current.get("source") != "cleaner_output" or not current.get("path")):
+        return PlainTextResponse("Rollback confirmation is missing or stale.", status_code=409)
+    try:
+        result = rollback_review(run_id, ensure_session_id(request), review_token, current["path"])
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        return PlainTextResponse("Rollback blocked: " + str(error), status_code=409)
+    # Publish the restored file and its matching session summary together.
+    state["shared_dataset"] = build_dataset_meta(result["output_path"], source="cleaner_output")
+    summary["applied_steps"] = max(0, int(summary["applied_steps"]) - result["reverted_steps"])
+    summary["review_required_steps"] = int(summary["review_required_steps"]) + result["reverted_steps"]
+    summary["approved_steps"] = summary["approved_cells"] = summary["reviewable_steps"] = 0
+    summary["can_approve"] = summary["can_rollback"] = False
+    summary["rolled_back"] = True
+    summary["changes_applied"] = bool(summary["applied_steps"])
+    summary["output_format"] = result["output_format"]
+    summary["status"] = "validated_pending_review" if summary["review_required_steps"] else "validated"
+    summary["headline"] = "Reviewed corrections rolled back"
+    summary["description"] = "Original validated export restored. Earlier automatic casts remain. This review is closed; rerun cleaning to request new corrections."
+    state["latest_cleaning_run"] = summary
+    state["review_token"] = result["token"]
+    save_session_state(request, state)
+    return RedirectResponse("/clean/review?rolled_back=1", status_code=303)
+
 
 @app.post("/clean")
 async def clean_dataset(
