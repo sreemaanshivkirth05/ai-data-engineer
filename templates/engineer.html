@@ -393,8 +393,8 @@
             Source check; subsequent approved edits may be reflected in the downloaded output.
           </p>
         {% endif %}
-        {% if session_cleaning_summary.can_approve %}
-          <a href="/clean/review" class="cleaner-primary">Review remaining safe corrections</a>
+        {% if session_cleaning_summary.can_approve or session_cleaning_summary.can_rollback %}
+          <a href="/clean/review" class="cleaner-primary">Review corrections and history</a>
         {% endif %}
       </section>
     {% else %}
