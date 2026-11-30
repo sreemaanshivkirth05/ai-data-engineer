@@ -3,6 +3,10 @@ import json
 import uuid
 import shutil
 import secrets
+import logging
+from engineer_runtime.resource_limits import limits as cleaner_limits
+
+logger = logging.getLogger(__name__)
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -151,8 +155,14 @@ def save_session_state(request: Request, state: Dict[str, Any]) -> None:
     session_id = ensure_session_id(request)
     path = session_state_path(session_id)
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    pending = path + "." + uuid.uuid4().hex + ".tmp"
+    try:
+        with open(pending, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(pending, path)
+    finally:
+        if os.path.exists(pending):
+            os.remove(pending)
 
 
 def get_current_shared_dataset(request: Request) -> Optional[Dict[str, Any]]:
@@ -213,7 +223,7 @@ def set_latest_architecture_report(request: Request, result: Dict[str, Any]) -> 
 # FILE / DATASET HELPERS
 # ======================================================
 
-def save_upload_file(upload_file: UploadFile, folder: str = "datasets") -> str:
+def save_upload_file(upload_file: UploadFile, folder: str = "datasets", byte_limit: int | None = None) -> str:
     os.makedirs(folder, exist_ok=True)
 
     filename = os.path.basename((upload_file.filename or "uploaded_file").replace("\\", "/"))
@@ -221,6 +231,8 @@ def save_upload_file(upload_file: UploadFile, folder: str = "datasets") -> str:
     dataset_path = os.path.join(folder, f"{uuid.uuid4().hex}_{filename}")
 
     max_bytes = int(os.getenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024)))
+    if byte_limit is not None:
+        max_bytes = min(max_bytes, byte_limit)
     total = 0
     try:
         with open(dataset_path, "wb") as buffer:
@@ -876,8 +888,8 @@ async def approve_cleaning_review(
     summary["status"] = "validated_pending_review" if summary["review_required_steps"] else "validated"
     summary["headline"] = "Validated output — reviewed correction applied"
     summary["description"] = (
-        f"{result['changed_cells']} text cells had outer spaces removed after explicit "
-        "approval. Other deferred recommendations remain unchanged."
+        f"{result['changed_cells']} text cells changed by an explicitly approved rule. "
+        "Declared checks describe the original source; other deferred recommendations remain unchanged."
     )
     state["latest_cleaning_run"] = summary
     state["review_token"] = result["token"]
@@ -911,9 +923,11 @@ async def clean_dataset(
     range_min: str = Form(""),
     range_max: str = Form(""),
     allow_ai_planner: bool = Form(False),
+    enable_reviewed_corrections: bool = Form(False),
 ):
     ensure_session_id(request)
     dataset_path = None
+    cleaned_path = None
     contract_config = {
         "decimal_column": decimal_column,
         "decimal_precision": decimal_precision,
@@ -929,10 +943,11 @@ async def clean_dataset(
         "range_min": range_min,
         "range_max": range_max,
         "allow_ai_planner": allow_ai_planner,
+        "enable_reviewed_corrections": enable_reviewed_corrections,
     }
 
     try:
-        dataset_path = save_upload_file(dataset)
+        dataset_path = save_upload_file(dataset, byte_limit=cleaner_limits()['max_file_bytes'])
 
         result = run_cleaning_pipeline(
             dataset_path=dataset_path,
@@ -993,7 +1008,13 @@ async def clean_dataset(
         state["review_run_id"] = None
         state["review_token"] = None
         save_session_state(request, state)
-        print("CLEANING ENDPOINT ERROR:", type(e).__name__)
+        logger.warning("Cleaner attempt rejected: %s", type(e).__name__)
+        active = get_current_shared_dataset(request) or {}
+        if cleaned_path and cleaned_path != active.get("path") and os.path.isfile(cleaned_path):
+            try:
+                os.remove(cleaned_path)
+            except OSError:
+                logger.warning("Unpublished Cleaner output cleanup failed")
         return templates.TemplateResponse(
             request,
             "engineer.html",
