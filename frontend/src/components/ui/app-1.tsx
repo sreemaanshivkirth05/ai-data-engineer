@@ -170,7 +170,7 @@ export function App1() {
           <Card className="min-w-0">
             <CardHeader className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <CardTitle className="text-base">Data quality overview</CardTitle>
+                <CardTitle className="text-base">Data completeness overview</CardTitle>
                 <CardDescription>Missing entries by column in your current dataset</CardDescription>
               </div>
               {dataset && <Badge variant="outline">Live dataset metrics</Badge>}
