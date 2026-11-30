@@ -84,6 +84,7 @@
       <div class="cleaner-result-meta">
         <span>{{ result.rows_before_cleaning }} → {{ result.rows_after_cleaning }} rows</span>
         <span>{{ result.dataset_profile.column_count }} columns</span>
+        <span>Export: {{ result.output_format | default("unknown") | upper }}</span>
         <span>Business quality: unassessed</span>
       </div>
       <div class="cleaner-actions">
