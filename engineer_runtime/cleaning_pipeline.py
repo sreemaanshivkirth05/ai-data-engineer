@@ -19,6 +19,7 @@ from engineer_runtime.column_semantics import classify_column
 from engineer_runtime.sensitive_data import has_sensitive_text
 from engineer_runtime.date_contracts import evaluate_date_contract
 from engineer_runtime.business_contracts import evaluate_business_contracts
+from engineer_runtime.resource_limits import preflight, check_frame
 
 
 def preview_records(df: pd.DataFrame):
@@ -140,6 +141,8 @@ def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
             return False
 
     for column in expected.columns:
+        if expected[column].equals(restored[column]):
+            continue
         for row_index, (original, recovered) in enumerate(
             zip(expected[column], restored[column]), start=1
         ):
@@ -155,13 +158,15 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
     # ── Load raw data ────────────────────────────────────────────
+    budget = preflight(dataset_path)
     source_digest = source_sha256(dataset_path)
     dataset_bundle = load_dataset(dataset_path, text_encoding=text_encoding)
     raw_df = dataset_bundle.dataframe
 
     # Replace obvious placeholder strings with NaN before profiling
     # Preserve source values: placeholder detection is advisory, not an irreversible edit.
-    working_df = raw_df.copy()
+    resource_usage = check_frame(raw_df, budget)
+    working_df = raw_df  # read-only until the isolated executor creates its copy
     # An explicit source contract reports violations but NEVER mutates data.
     date_contract = evaluate_date_contract(working_df, date_column, date_format)
     contract_results = evaluate_business_contracts(working_df, business_contracts)
@@ -182,10 +187,14 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
 
     # Deterministically identify review-only text whitespace issues even when
     # the LLM planner overlooks them. No automatic execution is granted.
-    from engineer_runtime.review_approvals import propose_whitespace_rules
+    from engineer_runtime.review_approvals import propose_whitespace_rules, propose_contract_corrections, review_enabled
     whitespace_suggestions = [step for step in propose_whitespace_rules(working_df)
                               if step['column'] not in contract_columns]
-    plan.setdefault("cleaning_steps", []).extend(whitespace_suggestions)
+    if not review_enabled():
+        whitespace_suggestions = []
+    contract_suggestions = propose_contract_corrections(working_df, business_contracts, date_contract, contract_results)
+    reviewable_suggestions = whitespace_suggestions + contract_suggestions
+    plan.setdefault("cleaning_steps", []).extend(reviewable_suggestions)
     # Declared source checks are read-only: even policy-safe casts must not
     # change their columns or invalidate the findings later through review.
     for step in plan['cleaning_steps']:
@@ -257,10 +266,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "overall_missing_pct": safe_missing_pct(cleaned_df)
     }
 
-    duplicates_removed = max(
-        0,
-        int(dataset_profile.get("duplicate_rows", 0)) - int(cleaned_profile.get("duplicate_rows", 0))
-    )
+    duplicates_removed = max(0, len(working_df) - len(cleaned_df))
 
     # Execution and integrity are separate from business data quality.
     # A safely exported dataset may have zero modifications or pending reviews.
@@ -322,7 +328,8 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "text_encoding":          text_encoding,
         "spreadsheet_risk_detected": bool(risky_columns),
         "cleaning_preview":        cleaning_preview,
-        "reviewable_suggestions": whitespace_suggestions,
+        "reviewable_suggestions": reviewable_suggestions,
+        "resource_usage": resource_usage,
         "cleaning_validation":     validation,
         "cleaning_audit":          audit,
         "dataset_profile_markdown": dataset_markdown,
