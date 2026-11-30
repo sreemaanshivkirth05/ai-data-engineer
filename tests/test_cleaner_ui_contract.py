@@ -1,6 +1,7 @@
 """Backend-to-frontend Cleaner presentation contract and simplicity regressions."""
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ["MODEL_PROVIDER"] = "deterministic"
 
@@ -70,6 +71,40 @@ class CleanerUiContractTests(unittest.TestCase):
         self.assertNotIn("Preserve IDs and flag ambiguous dates", str(run))
         self.assertNotIn("001", str(run))
         self.assertNotIn("North", str(run))
+
+    def test_real_safe_conversion_is_visible_in_jinja_and_react_api(self):
+        import json
+        plan = {
+            "issues": [],
+            "validation_checks": [],
+            "cleaning_steps": [{
+                "action": "cast_type",
+                "column": "amount",
+                "parameters": {"target_type": "number"},
+                "reason": "Verified exact numeric text",
+            }],
+        }
+        payload = json.dumps([
+            {"customer_id": "001", "amount": "10.5"},
+            {"customer_id": "002", "amount": "20"},
+        ]).encode("utf-8")
+        with patch("engineer_runtime.cleaning_pipeline.CleaningPlannerAgent.run", return_value=plan):
+            response = self.client.post(
+                "/clean",
+                files={"dataset": ("exact_cast.json", payload, "application/json")},
+                data={"business_requirements": "Keep IDs untouched"},
+            )
+        self.assertEqual(response.status_code, 200, response.text[-1300:])
+        self.assertIn("Cells converted", response.text)
+        self.assertIn("safe-cast-v1", response.text)
+        self.assertIn("Validated output", response.text)
+        latest = self.client.get("/api/studio/overview").json()["latest_cleaning_run"]
+        self.assertEqual(latest["converted_cells"], 2)
+        self.assertEqual(latest["execution_engine"], "safe-cast-v1")
+        self.assertEqual(latest["applied_steps"], 1)
+        self.assertEqual(latest["status"], "validated")
+        self.assertTrue(latest["changes_applied"])
+        self.assertFalse(latest["quality_assessed"])
 
     def test_rejected_upload_is_visible_but_preserves_active_dataset(self):
         self.assertEqual(self.upload().status_code, 200)
