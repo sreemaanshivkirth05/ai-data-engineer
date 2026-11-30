@@ -20,3 +20,8 @@ Thumbs.db
 # Studio 2.0 private runtime state and temporary agent worktrees
 private/
 .claude/worktrees/
+
+# React Studio build products
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
