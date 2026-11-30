@@ -154,10 +154,10 @@ export function App1() {
                   </p>
                   <p className="mt-1">
                     {overview.latest_cleaning_run.date_contract.status === "valid"
-                      ? "Declared date format validated. No values were changed."
+                      ? "Declared source date format validated. See approved edits separately."
                       : overview.latest_cleaning_run.date_contract.status === "no_values"
-                        ? "No populated date values to validate. No values were changed."
-                        : "Date contract violations need review. No values were changed."}
+                        ? "No populated source date values to validate."
+                        : "Source date contract violations need review. See approved edits separately."}
                   </p>
                 </div>
               )}
@@ -209,7 +209,7 @@ export function App1() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-[#9baabc]">
                   {overview.latest_cleaning_run.converted_cells ?? 0} values safely converted ·
-                  {overview.latest_cleaning_run.approved_cells ?? 0} explicitly reviewed text edits ·
+                  {overview.latest_cleaning_run.approved_cells ?? 0} explicitly reviewed cell edits ·
                   Business quality not rated.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
