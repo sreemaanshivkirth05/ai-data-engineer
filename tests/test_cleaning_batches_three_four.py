@@ -125,6 +125,50 @@ class CorrectionTests(unittest.TestCase):
         self.assertEqual(output["order_date"].tolist(), ["2026-02-13", "31/02/2026"])
         self.assertTrue(original.exists())
 
+    def test_exact_decimal_and_placeholder_reviews_preserve_parquet_schema(self):
+        from decimal import Decimal
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        response = self.client.post("/clean", files={
+            "dataset": ("fixed.csv", b'customer_id,price,region\n001,19.99,N/A\n002,12.50,North\n003,0.10,UNKNOWN\n', "text/csv")
+        }, data={"decimal_column": "price", "decimal_precision": "10", "decimal_scale": "2",
+                 "missing_column": "region", "missing_placeholders": '["N/A"]',
+                 "enable_reviewed_corrections": "true"})
+        self.assertEqual(response.status_code, 200, response.text[-1500:])
+        summary = self.client.get("/api/studio/overview").json()["latest_cleaning_run"]
+        self.assertEqual(summary["reviewable_steps"], 2)
+        html, fields = self.fields()
+        self.assertIn("Store exact fixed-point decimal", html)
+        self.assertIn("Replace declared placeholders with null", html)
+        self.assertIn("19.99 (fixed decimal)", html)
+        for _ in range(2):
+            _, fields = self.fields()
+            reply = self.client.post("/clean/review/apply", data={**fields, "confirm": "yes"}, follow_redirects=False)
+            self.assertEqual(reply.status_code, 303, reply.text)
+        record = json.loads(Path(manifest_path(fields["run_id"])).read_text())
+        path = record["output_path"]
+        self.assertTrue(path.endswith(".parquet"))
+        self.assertEqual(pq.read_schema(path).field("price").type, pa.decimal128(10, 2))
+        frame = load_dataset(path).dataframe
+        self.assertEqual(frame["price"].tolist(), [Decimal("19.99"), Decimal("12.50"), Decimal("0.10")])
+        self.assertTrue(pd.isna(frame.loc[0, "region"]))
+        self.assertEqual(frame.loc[2, "region"], "UNKNOWN")
+        self.assertEqual(frame["customer_id"].tolist(), ["001","002","003"])
+        status = self.client.get("/api/studio/overview").json()["latest_cleaning_run"]
+        self.assertEqual(status["approved_cells"], 4)
+        self.assertEqual(status["output_format"], "parquet")
+        self.assertEqual(status["approved_steps"], 2)
+
+    def test_inexact_decimal_cannot_be_offered_for_review(self):
+        result = self.client.post("/clean", files={
+            "dataset": ("invalid.csv", b"customer_id,price\n001,1.234\n002,1000.00\n", "text/csv")
+        }, data={"decimal_column": "price", "decimal_precision": "5", "decimal_scale": "2",
+                 "enable_reviewed_corrections": "true"})
+        self.assertEqual(result.status_code, 200)
+        run = self.client.get("/api/studio/overview").json()["latest_cleaning_run"]
+        self.assertEqual(run["business_contracts"][0]["invalid_rows"], 2)
+        self.assertFalse(run["can_approve"])
+
     def test_opt_in_required_and_production_gate(self):
         self.upload(False)
         self.assertFalse(self.client.get("/api/studio/overview").json()["latest_cleaning_run"]["can_approve"])
@@ -170,6 +214,18 @@ class DeadlineTests(unittest.TestCase):
                     release.set()
                     # Ensure the worker returns before subsequent mocked calls.
                     time.sleep(0.05)
+
+
+class SyntheticBenchmarkTests(unittest.TestCase):
+    def test_labeled_end_to_end_fixture(self):
+        from engineer_runtime.cleaner_benchmark import benchmark
+        result = benchmark(rows=100)
+        print("CLEANER_BENCHMARK", json.dumps(result, sort_keys=True))
+        self.assertEqual(result["incorrect_edits"], 0)
+        self.assertEqual(result["protected_changes"], 0)
+        self.assertEqual(result["missed_intended_edits"], 0)
+        self.assertEqual(result["precision"], 1.0)
+        self.assertEqual(result["recall"], 1.0)
 
 
 if __name__ == "__main__":
