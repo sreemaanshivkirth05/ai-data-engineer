@@ -26,8 +26,14 @@
     <form action="/clean" method="post" enctype="multipart/form-data" class="cleaner-form">
       <div class="cleaner-upload">
         <label for="dataset">Choose a dataset file</label>
-        <input type="file" id="dataset" name="dataset" accept=".csv,.tsv,.xlsx,.xls,.json,.jsonl,.ndjson,.parquet" required />
-        <span class="cleaner-muted">The source file is preserved. Ambiguous files are rejected rather than guessed.</span>
+        <input type="file" id="dataset" name="dataset" accept=".csv,.tsv,.xlsx,.json,.jsonl,.ndjson,.parquet" required />
+        <span class="cleaner-muted">The source file is preserved. CSV delimiters are checked; legacy .xls files must be converted to .xlsx or CSV.</span>
+        <label for="text_encoding">Text-file encoding</label>
+        <select id="text_encoding" name="text_encoding">
+          <option value="utf-8-sig" {% if text_encoding | default("utf-8-sig") == "utf-8-sig" %}selected{% endif %}>UTF-8 (recommended)</option>
+          <option value="latin-1" {% if text_encoding | default("utf-8-sig") == "latin-1" %}selected{% endif %}>Latin-1 (older files)</option>
+        </select>
+        <span class="cleaner-muted">Choose Latin-1 only when your source uses that encoding. The output may use Parquet to preserve formula-like text safely.</span>
       </div>
       <details class="cleaner-fold">
         <summary>Optional cleaning instructions</summary>
@@ -62,6 +68,12 @@
       </div>
       <p>{{ ui.description }}</p>
       <p class="cleaner-trust-text"><strong>File integrity validated · Business quality not rated.</strong> Validation checks safe transformations and file preservation, not whether every value is factually correct.</p>
+      {% if result.source_warnings %}
+        <div class="cleaner-note" role="status">
+          <strong>Import / export notices</strong>
+          <ul>{% for warning in result.source_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+        </div>
+      {% endif %}
       <div class="cleaner-stats" aria-label="Cleaning execution summary">
         <div><strong>{{ ui.applied_steps }}</strong><span>Steps applied</span></div>
         <div><strong>{{ ui.converted_cells | default(0) }}</strong><span>Cells converted</span></div>
