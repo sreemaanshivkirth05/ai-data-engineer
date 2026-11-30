@@ -18,6 +18,9 @@ export type CleaningRunStatus = {
   applied_steps: number;
   converted_cells?: number;
   execution_engine?: string;
+  output_format?: string | null;
+  spreadsheet_risk_detected?: boolean;
+  source_warnings?: string[];
   review_required_steps: number;
   reviewable_steps?: number;
   approved_steps?: number;
