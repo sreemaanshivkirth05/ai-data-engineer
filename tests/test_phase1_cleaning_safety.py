@@ -63,6 +63,20 @@ class StrictIngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "multiple sheets"):
             load_dataset(path)
 
+    def test_excel_display_only_leading_zeros_are_not_silently_discarded(self):
+        from openpyxl import load_workbook
+        path = str(self.root / "styled.xlsx")
+        with pd.ExcelWriter(path) as writer:
+            pd.DataFrame({"account_id": [123, 456], "amount": [10, 20]}).to_excel(
+                writer, sheet_name="Data", index=False
+            )
+        workbook = load_workbook(path)
+        workbook.active["A2"].number_format = "00000"
+        workbook.save(path)
+        workbook.close()
+        with self.assertRaisesRegex(ValueError, "display-only leading zeros"):
+            load_dataset(path)
+
     def test_formatted_numeric_text_preserved_with_uninformative_header(self):
         path = self.write("formatted.csv", "value,amount,trackingNumber\n00123,10.50,00001\n90210,20.25,00002\n")
         frame = load_dataset(path).dataframe
