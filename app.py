@@ -794,10 +794,10 @@ async def clean_dataset(
     business_requirements: str = Form("")
 ):
     ensure_session_id(request)
+    dataset_path = None
 
     try:
         dataset_path = save_upload_file(dataset)
-        set_current_shared_dataset(request, dataset_path, source="raw_upload")
 
         result = run_cleaning_pipeline(
             dataset_path=dataset_path,
@@ -820,7 +820,14 @@ async def clean_dataset(
         )
 
     except Exception as e:
-        print("CLEANING ENDPOINT ERROR:", str(e))
+        # A rejected input must not become the session's active dataset.
+        # Do not retain the failed upload on disk.
+        if dataset_path and os.path.isfile(dataset_path):
+            try:
+                os.remove(dataset_path)
+            except OSError:
+                pass
+        print("CLEANING ENDPOINT ERROR:", type(e).__name__)
         return templates.TemplateResponse(
             request,
             "engineer.html",
@@ -829,7 +836,8 @@ async def clean_dataset(
                 "result": {"status": "error", "report": {"error": str(e)}},
                 "business_requirements": business_requirements,
                 "shared_dataset": get_current_shared_dataset(request),
-            }
+            },
+            status_code=422,
         )
 
 
