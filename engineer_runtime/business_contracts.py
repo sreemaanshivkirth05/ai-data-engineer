@@ -177,6 +177,87 @@ def evaluate_missing(frame, column="", placeholders_json="", required=False):
                    example_candidate_rows=candidate_positions)
 
 
+def evaluate_business_key(frame, keys_json=""):
+    """Check exact composite keys, including missing components and collisions.
+
+    All rows in a repeated-key group are flagged, not just later occurrences.
+    Key equality preserves value type and text spelling; no normalization or
+    inference about which record represents a legitimate event is performed.
+    """
+    if not keys_json:
+        return None
+    keys = _parse_json(keys_json, "Business key columns")
+    if (not isinstance(keys, list) or not 1 <= len(keys) <= 8
+            or any(not isinstance(k, str) or not k or len(k) > 256 for k in keys)
+            or len(set(keys)) != len(keys)):
+        raise ValueError("Business key must be a JSON array of 1–8 distinct column names")
+    for key in keys:
+        _field(frame, key)
+    groups = {}
+    missing_positions = []
+    for row, values in enumerate(frame[keys].itertuples(index=False, name=None), 1):
+        if any(pd.isna(v) or (isinstance(v, str) and not v.strip()) for v in values):
+            missing_positions.append(row)
+            continue
+        # Separate strings, numbers and booleans, including mixed object data.
+        typed = tuple((type(v).__name__, v) for v in values)
+        groups.setdefault(typed, []).append(row)
+    collisions = [positions for positions in groups.values() if len(positions) > 1]
+    repeated = sorted(row for group in collisions for row in group)
+    invalid = sorted(missing_positions + repeated)
+    return _result("business-key-v1", "Business-key uniqueness check", ", ".join(keys),
+                   len(frame), len(frame) - len(invalid), len(missing_positions), invalid,
+                   detail="Exact composite-key matches; all repeated-key rows flagged; no rows deleted",
+                   columns=keys, duplicate_groups=len(collisions),
+                   duplicate_key_rows=len(repeated), candidate_rows=len(repeated),
+                   example_candidate_rows=repeated[:5],
+                   extra_occurrences=sum(len(group) - 1 for group in collisions))
+
+
+def evaluate_numeric_range(frame, column="", lower="", upper=""):
+    """Flag violations of inclusive, explicitly declared exact numeric bounds."""
+    if not any((column, lower, upper)):
+        return None
+    if not column or (lower == "" and upper == ""):
+        raise ValueError("Range contract requires a column and at least one numeric bound")
+    if ((lower != "" and (not isinstance(lower, str) or not _DECIMAL_TEXT.fullmatch(lower) or len(lower) > 128))
+            or (upper != "" and (not isinstance(upper, str) or not _DECIMAL_TEXT.fullmatch(upper) or len(upper) > 128))):
+        raise ValueError("Range bounds must be finite decimal text without exponent notation")
+    low = Decimal(lower) if lower != "" else None
+    high = Decimal(upper) if upper != "" else None
+    if low is not None and high is not None and low > high:
+        raise ValueError("Range minimum must not exceed maximum")
+    series = _field(frame, column)
+    checked = valid = missing = below = above = unparseable = 0
+    invalid, candidates = [], []
+    for row, value in enumerate(series, 1):
+        if pd.isna(value):
+            missing += 1
+            continue
+        checked += 1
+        exact = _decimal(value)
+        if exact is None:
+            unparseable += 1
+        elif low is not None and exact < low:
+            below += 1
+            if len(candidates) < 5:
+                candidates.append(row)
+        elif high is not None and exact > high:
+            above += 1
+            if len(candidates) < 5:
+                candidates.append(row)
+        else:
+            valid += 1
+            continue
+        if len(invalid) < 5:
+            invalid.append(row)
+    return _result("numeric-range-v1", "Numeric range check", column,
+                   checked, valid, missing, invalid,
+                   detail="Inclusive declared bounds; exact represented numeric comparison; no clipping",
+                   below_minimum=below, above_maximum=above, unparseable_rows=unparseable,
+                   candidate_rows=below + above, example_candidate_rows=candidates)
+
+
 def evaluate_business_contracts(frame, config=None):
     """Validate optional contracts; configuration is never sent to an AI."""
     config = config or {}
@@ -186,4 +267,6 @@ def evaluate_business_contracts(frame, config=None):
         evaluate_decimal(frame, config.get("decimal_column", ""), config.get("decimal_precision", ""), config.get("decimal_scale", "")),
         evaluate_category(frame, config.get("category_column", ""), config.get("category_allowed", ""), config.get("category_mappings", "")),
         evaluate_missing(frame, config.get("missing_column", ""), config.get("missing_placeholders", ""), config.get("missing_required", False)),
+        evaluate_business_key(frame, config.get("business_keys", "")),
+        evaluate_numeric_range(frame, config.get("range_column", ""), config.get("range_min", ""), config.get("range_max", "")),
     ) if item is not None]
