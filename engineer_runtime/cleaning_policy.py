@@ -39,7 +39,7 @@ CATEGORICAL_FIELD_TOKENS = {
 SUPPORTED_ACTIONS = {
     "replace_invalid_values", "fill_missing", "cast_type", "standardize_text",
     "standardize_date", "remove_duplicates", "clip_outliers",
-    "trim_whitespace", "map_declared_category", "normalize_declared_date",
+    "trim_whitespace", "map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder",
 }
 _CANONICAL_DECIMAL = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$")
 
@@ -141,7 +141,7 @@ def assess_step(df, step):
     series = df[column]
     if is_identifier(column, series):
         return False, "Identifier or protected field cannot be automatically changed"
-    if action in {"map_declared_category", "normalize_declared_date"}:
+    if action in {"map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder"}:
         return False, "Declared correction requires run-bound explicit approval"
     if action == "trim_whitespace":
         return False, "Outer-space trimming requires a run-bound, explicit review approval"
