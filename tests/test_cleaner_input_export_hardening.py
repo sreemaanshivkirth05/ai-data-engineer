@@ -140,6 +140,22 @@ class SensitivePreviewTests(unittest.TestCase):
 
 
 class CleanerInputUiTests(unittest.TestCase):
+    def test_formula_fallback_is_visible_in_cleaner_and_dashboard(self):
+        client = TestClient(app)
+        response = client.post(
+            "/clean",
+            files={"dataset": ("unsafe.csv", b'customer_id,notes\n001,"=1+1"\n', "text/csv")},
+            data={"text_encoding": "utf-8-sig", "business_requirements": ""},
+        )
+        self.assertEqual(response.status_code, 200, response.text[-700:])
+        self.assertIn("Export: PARQUET", response.text)
+        self.assertIn("Spreadsheet-formula-like text detected", response.text)
+        run = client.get("/api/studio/overview").json()["latest_cleaning_run"]
+        self.assertEqual(run["output_format"], "parquet")
+        self.assertTrue(run["spreadsheet_risk_detected"])
+        self.assertTrue(run["source_warnings"])
+        self.assertNotIn("=1+1", str(run))
+
     def test_form_exposes_encoding_and_output_warning(self):
         client = TestClient(app)
         page = client.get("/clean")
