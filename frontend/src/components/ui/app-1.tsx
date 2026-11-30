@@ -160,7 +160,7 @@ export function App1() {
                       <Bar dataKey="missing" name="Missing values" fill="#5b9cf0" radius={[0, 4, 4, 0]} maxBarSize={18}/>
                     </BarChart>
                   </ResponsiveContainer>
-                </div> : <div className="flex min-h-[170px] flex-col items-center justify-center gap-2 text-center">
+                </div> : search && chartData.length === 0 ? <EmptyState heading="No matching columns" detail="Try another column name or clear the filter." /> : <div className="flex min-h-[170px] flex-col items-center justify-center gap-2 text-center">
                   <CheckCircle2 size={24} className="text-[#70c9ac]" aria-hidden="true"/>
                   <p className="text-sm font-medium">No missing entries in the profiled columns</p>
                   <p className="text-xs text-[#8e9baf]">This does not guarantee that all values are valid.</p>
