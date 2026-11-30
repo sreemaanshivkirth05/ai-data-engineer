@@ -228,6 +228,11 @@ export function App1() {
           </Card>
         )}
 
+        <Card><CardHeader><CardTitle className="text-base">Large dataset validation</CardTitle><CardDescription>Disk-backed CSV and TSV checks; no dataset changes.</CardDescription></CardHeader><CardContent className="space-y-2">
+          {overview.latest_stream_scan && <p className="text-xs text-[#b2bfd0]">{overview.latest_stream_scan.rows} rows scanned · {overview.latest_stream_scan.quarantine_rows} flagged rows. <a className="underline" href={workspaceHref("/clean/large/report")}>Download quarantine index</a></p>}
+          <a className="text-xs font-semibold text-[#91befa]" href={workspaceHref("/clean/large")}>Open large dataset validation</a>
+        </CardContent></Card>
+
         <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
           <Card className="min-w-0">
             <CardHeader className="flex flex-wrap items-start justify-between gap-3">
