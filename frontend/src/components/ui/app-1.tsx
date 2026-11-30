@@ -126,6 +126,46 @@ export function App1() {
           })}
         </div>
 
+        {overview.latest_cleaning_run && (
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Latest cleaning run</CardTitle>
+                <CardDescription>Actual execution status from your current session</CardDescription>
+              </div>
+              <Badge variant={overview.latest_cleaning_run.status === "failed" ? "outline" : overview.latest_cleaning_run.review_required_steps ? "default" : "success"}>
+                {overview.latest_cleaning_run.status === "failed" ? "Failed" : overview.latest_cleaning_run.review_required_steps ? "Review pending" : "Validated"}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <p className="text-sm font-semibold text-[#edf2fa]">{overview.latest_cleaning_run.headline}</p>
+                <p className="mt-1 text-xs leading-5 text-[#9dabbe]">{overview.latest_cleaning_run.description}</p>
+              </div>
+              <div className="grid grid-cols-3 gap-3 rounded-lg border border-[#303846] bg-[#161e29] p-3">
+                {[
+                  { label: "Applied", count: overview.latest_cleaning_run.applied_steps },
+                  { label: "Need review", count: overview.latest_cleaning_run.review_required_steps },
+                  { label: "Failed", count: overview.latest_cleaning_run.failed_steps }
+                ].map(item => (
+                  <div key={item.label} className="min-w-0">
+                    <p className="text-lg font-semibold tabular-nums text-[#edf2fa]">{item.count}</p>
+                    <p className="text-[11px] text-[#9baabc]">{item.label}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[11px] text-[#9baabc]">
+                  File checks and cleaning execution do not establish business accuracy. Quality is not rated.
+                </p>
+                <a href={workspaceHref("/clean")} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#91befa] hover:text-[#dceaff]">
+                  Open Data Cleaner <ArrowRight size={13} aria-hidden="true"/>
+                </a>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
           <Card className="min-w-0">
             <CardHeader className="flex flex-wrap items-start justify-between gap-3">
