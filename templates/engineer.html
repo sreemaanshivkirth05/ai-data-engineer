@@ -525,10 +525,10 @@
 <div class="hero-grid">
   <div class="hero-card">
     <div class="page-eyebrow">AI Data Cleaner</div>
-    <h1 class="page-title">Turn messy raw datasets into analysis-ready data with a deterministic cleaning workflow.</h1>
+    <h1 class="page-title">Understand raw datasets, apply verified safe conversions, and review the changes that need your approval.</h1>
     <p class="page-subtitle">
-      Upload a file, describe the cleaning requirements, and let the pipeline profile the dataset, detect issues,
-      generate a cleaning plan, execute deterministic fixes, validate the results, and prepare the cleaned file for downstream analysis.
+      Upload a file to profile its structure, identify potential issues, and prepare a transparent cleaning plan.
+      Only conservative, verified conversions run automatically; everything else remains unchanged until a safe review workflow is available.
     </p>
 
     <div class="hero-bullets">
@@ -542,11 +542,11 @@
       </div>
       <div class="hero-bullet">
         <div class="hero-bullet-title">Before / after visibility</div>
-        <div class="hero-bullet-text">You can compare the original and cleaned data and review what changed.</div>
+        <div class="hero-bullet-text">Compare the loaded source and validated output, including cases where no changes were made.</div>
       </div>
       <div class="hero-bullet">
-        <div class="hero-bullet-title">Ready for analysis</div>
-        <div class="hero-bullet-text">After cleaning, move the dataset directly into the Analysis workspace without re-uploading.</div>
+        <div class="hero-bullet-title">Continue to analysis</div>
+        <div class="hero-bullet-text">You can pass the validated output into the Analysis workspace without re-uploading, even when suggestions remain deferred.</div>
       </div>
     </div>
   </div>
@@ -560,7 +560,7 @@
     <div class="hero-mini">
       <div class="hero-mini-title">Output style</div>
       <div class="hero-mini-value">Profile → Plan → Execute → Validate</div>
-      <div class="hero-mini-note">The cleaning result is structured like a quality report, not just a file export.</div>
+      <div class="hero-mini-note">The result reports source diagnostics, executed operations, integrity validation, and pending reviews without claiming business quality.</div>
     </div>
   </div>
 </div>
@@ -981,7 +981,7 @@
           </table>
         {% else %}
           {{ status_alert(
-              "No issues detected",
+              "No planner issues suggested",
               "The planner did not suggest issues; this does not establish that the data is accurate or complete.",
               "success"
           ) }}
@@ -1052,7 +1052,7 @@
             {% else %}
               {{ status_alert(
                   "No cleaning steps returned",
-                  "The result did not include explicit cleaning steps. Review the execution log and raw output before trusting the cleaned dataset.",
+                  "The planner did not return proposed steps. The file integrity result does not establish that the underlying business data is correct.",
                   "warning"
               ) }}
             {% endif %}
@@ -1144,7 +1144,7 @@
           <div class="preview-title">
             <div>
               <div class="card-title" style="font-size:18px; margin:0;">After cleaning</div>
-              <div class="card-subtitle">Cleaned output preview</div>
+              <div class="card-subtitle">Validated output preview</div>
             </div>
             <span class="pill pill-green">Cleaned</span>
           </div>
@@ -1165,7 +1165,7 @@
           {% else %}
             {{ status_alert(
                 "No cleaned preview available",
-                "The cleaning completed, but the cleaned output preview could not be rendered.",
+                "The validated output preview could not be rendered.",
                 "warning"
             ) }}
           {% endif %}
