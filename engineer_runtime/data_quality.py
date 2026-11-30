@@ -17,6 +17,15 @@ def diagnose_column(name, series):
     result = {"column": str(name), "physical_type": str(series.dtype), "semantic_hint": "unknown",
               "protected": False, "issues": [], "recommendations": []}
     non_null = series.dropna()
+    # Email is protected against edits, but must still report malformed syntax.
+    if "email" in str(name).lower():
+        values = non_null.astype(str).str.strip()
+        invalid = int((~values.map(lambda x: bool(EMAIL.fullmatch(x)))).sum())
+        result["semantic_hint"] = "email"
+        result["protected"] = True
+        if invalid:
+            result["issues"].append({"type": "invalid_email_format", "count": invalid})
+        return result
     if is_identifier(name, series):
         result["semantic_hint"] = "identifier"
         result["protected"] = True
