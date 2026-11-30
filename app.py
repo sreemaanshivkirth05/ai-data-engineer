@@ -906,6 +906,11 @@ async def clean_dataset(
     missing_column: str = Form(""),
     missing_placeholders: str = Form(""),
     missing_required: bool = Form(False),
+    business_keys: str = Form(""),
+    range_column: str = Form(""),
+    range_min: str = Form(""),
+    range_max: str = Form(""),
+    allow_ai_planner: bool = Form(False),
 ):
     ensure_session_id(request)
     dataset_path = None
@@ -919,6 +924,11 @@ async def clean_dataset(
         "missing_column": missing_column,
         "missing_placeholders": missing_placeholders,
         "missing_required": missing_required,
+        "business_keys": business_keys,
+        "range_column": range_column,
+        "range_min": range_min,
+        "range_max": range_max,
+        "allow_ai_planner": allow_ai_planner,
     }
 
     try:
@@ -931,6 +941,7 @@ async def clean_dataset(
             date_column=date_column,
             date_format=date_format,
             business_contracts=contract_config,
+            allow_ai_planner=allow_ai_planner,
         )
 
         cleaned_path = result.get("cleaned_file_path")
