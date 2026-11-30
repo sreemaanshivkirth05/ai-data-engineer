@@ -15,6 +15,8 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone, timedelta
 import logging
+from decimal import Decimal, localcontext
+from engineer_runtime.business_contracts import _decimal
 from engineer_runtime.date_contracts import DATE_FORMATS
 from engineer_runtime.output_safety import is_formula_risk
 from engineer_runtime.sensitive_data import has_sensitive_text
@@ -28,7 +30,7 @@ from engineer_runtime.column_semantics import classify_column
 from engineer_runtime.cleaning_pipeline import source_sha256, verify_serialized_output
 from data_access.loaders import load_dataset, save_dataframe
 
-POLICY_VERSION = "review-whitespace-v1"
+POLICY_VERSION = "review-rules-v2"
 MAX_APPROVED_CHANGES = 10000
 SENSITIVE_TOKENS = {"password", "secret", "token", "credential", "api", "auth", "private", "key"}
 EMAIL_PATTERN = re.compile(r"(?i)[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z]{2,}")
@@ -37,7 +39,7 @@ SSN_PATTERN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 CARD_PATTERN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
 FORMULA_PREFIXES = ("=", "+", "-", "@")
 ALLOWED_STEP = "trim_whitespace"
-REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_date"}
+REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder"}
 
 
 def review_enabled():
@@ -185,16 +187,43 @@ def _rule_pairs(frame, step):
     elif action == "normalize_declared_date":
         if set(params) != {"policy_version", "format"} or params.get("format") not in DATE_FORMATS:
             raise ValueError("Invalid declared date format")
+    elif action == "replace_declared_placeholder":
+        tokens = params.get("tokens")
+        if (set(params) != {"policy_version", "tokens"} or not isinstance(tokens, list)
+                or not 1 <= len(tokens) <= 100
+                or any(not isinstance(t, str) or len(t) > 256 or has_sensitive_text(t) for t in tokens)):
+            raise ValueError("Invalid placeholder rule")
+    elif action == "cast_fixed_decimal":
+        precision, scale = params.get("precision"), params.get("scale")
+        if (set(params) != {"policy_version", "precision", "scale"}
+                or type(precision) is not int or type(scale) is not int
+                or not 1 <= precision <= 38 or not 0 <= scale <= precision):
+            raise ValueError("Invalid fixed-decimal rule")
     else:
         raise ValueError("Rule is not implemented")
     edits = []
     for pos, value in enumerate(series):
         if pd.isna(value):
             continue
-        if not isinstance(value, str):
+        if action == "cast_fixed_decimal":
+            exact = _decimal(value)
+            if exact is None:
+                raise ValueError("Decimal conversion requires exact, finite numeric evidence")
+            fractional = max(0, -exact.as_tuple().exponent)
+            integral = max(0, exact.adjusted() + 1) if exact else 0
+            if fractional > scale or integral > precision - scale:
+                raise ValueError("Decimal value would need rounding or exceed declared precision")
+            with localcontext() as context:
+                context.prec = 80
+                new = exact.quantize(Decimal(1).scaleb(-scale))
+            if new != exact:
+                raise ValueError("Decimal conversion would change numeric meaning")
+        elif not isinstance(value, str):
             raise ValueError("Correction requires original text values")
-        if action == "map_declared_category":
+        elif action == "map_declared_category":
             new = mapping.get(value, value)
+        elif action == "replace_declared_placeholder":
+            new = None if value in tokens else value
         else:
             try:
                 pattern = DATE_FORMATS[params["format"]]
@@ -202,7 +231,7 @@ def _rule_pairs(frame, step):
                 new = parsed.date().isoformat() if parsed.strftime(pattern) == value else value
             except (ValueError, OverflowError):
                 new = value  # Never infer or repair an invalid date.
-        if new != value:
+        if new != value or (action == "cast_fixed_decimal" and not isinstance(value, Decimal)):
             edits.append((pos, value, new))
             if len(edits) > MAX_APPROVED_CHANGES:
                 raise ValueError("Review exceeds the per-step change limit")
@@ -223,9 +252,15 @@ def propose_contract_corrections(frame, config, date_contract, results):
          {"mapping": json.loads(config.get("category_mappings") or "{}")}),
         ("normalize_declared_date", date_contract["column"] if date_contract else None,
          {"format": date_contract["format"] if date_contract else None}),
+        ("cast_fixed_decimal", config.get("decimal_column"),
+         {"precision": int(config.get("decimal_precision") or 0), "scale": int(config.get("decimal_scale") or 0)}),
+        ("replace_declared_placeholder", config.get("missing_column"),
+         {"tokens": json.loads(config.get("missing_placeholders") or "[]")}),
     ):
         # Multiple declared contracts on one field need a joint output policy.
         if not column or counts.get(column) != 1:
+            continue
+        if action == "cast_fixed_decimal" and not any(r["rule_id"] == "decimal-v1" and r["status"] == "valid" for r in results):
             continue
         step = {"action": action, "column": column,
                 "parameters": {"policy_version": POLICY_VERSION, **params},
@@ -238,13 +273,23 @@ def propose_contract_corrections(frame, config, date_contract, results):
     return suggestions
 
 
+def _display_value(value):
+    if value is None or pd.isna(value):
+        return "null"
+    if isinstance(value, Decimal):
+        return str(value) + " (fixed decimal)"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=True)
+    return str(value)
+
+
 def _preview(frame, step, limit=5):
     edits = _rule_pairs(frame, step)
     return {
         "candidate_cells": len(edits),
         "examples": [
-            {"row": pos + 1, "before": json.dumps(old, ensure_ascii=True),
-             "after": json.dumps(new, ensure_ascii=True)}
+            {"row": pos + 1, "before": _display_value(old),
+             "after": _display_value(new)}
             for pos, old, new in edits[:limit]
         ],
     }
@@ -408,6 +453,16 @@ def review_page_data(run_id, session_id, token):
     }
 
 
+def _same_value(old, current):
+    if pd.isna(old) or pd.isna(current):
+        return bool(pd.isna(old) and pd.isna(current))
+    if isinstance(old, Decimal):
+        return isinstance(current, Decimal) and old == current and old.as_tuple().exponent == current.as_tuple().exponent
+    if isinstance(old, str):
+        return isinstance(current, str) and old == current
+    return bool(old == current)
+
+
 def _validate_trim(original, modified, column, edits):
     if len(original) != len(modified) or list(original.columns) != list(modified.columns):
         raise ValueError("Reviewed operation unexpectedly changed rows or schema")
@@ -417,15 +472,29 @@ def _validate_trim(original, modified, column, edits):
     for name in original.columns:
         if name == column:
             for pos, (old, current) in enumerate(zip(original[name], modified[name])):
-                if pos in expected:
-                    if current != expected[pos]:
-                        raise ValueError("Reviewed operation changed an unexpected value")
-                elif not ((pd.isna(old) and pd.isna(current)) or old == current):
-                    raise ValueError("Reviewed operation changed an unapproved cell")
+                if not _same_value(expected.get(pos, old), current):
+                    raise ValueError("Reviewed operation changed an unexpected cell or representation")
         elif not original[name].equals(modified[name]):
             raise ValueError("Reviewed operation changed a different column")
-    if not original.isna().equals(modified.isna()):
-        raise ValueError("Reviewed operation changed missing-value locations")
+
+
+def _save_review_output(frame, path, decimal_types):
+    if not decimal_types:
+        return save_dataframe(frame, path)
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    for name, spec in decimal_types.items():
+        dtype = pa.decimal128(spec["precision"], spec["scale"])
+        index = table.schema.get_field_index(name)
+        array = pa.array(frame[name], type=dtype, from_pandas=True)
+        table = table.set_column(index, pa.field(name, dtype), array)
+    pq.write_table(table, path)
+    schema = pq.read_schema(path)
+    for name, spec in decimal_types.items():
+        if schema.field(name).type != pa.decimal128(spec["precision"], spec["scale"]):
+            raise ValueError("Saved decimal storage type does not match the declared contract")
+    return path
 
 
 def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
@@ -463,17 +532,29 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         if not edits:
             raise ValueError("No eligible changes remain for this rule")
         after = before.copy()
+        if step["action"] == "cast_fixed_decimal":
+            after[column] = after[column].astype(object)
         idx = [before.index[pos] for pos, _, _ in edits]
         after.loc[idx, column] = [new for _, _, new in edits]
         _validate_trim(before, after, column, edits)
 
         stem, extension = os.path.splitext(record["output_path"])
+        decimal_types = dict(record.get("decimal_types") or {})
+        if step["action"] == "cast_fixed_decimal":
+            decimal_types[column] = {k: step["parameters"][k] for k in ("precision", "scale")}
+        if decimal_types or step["action"] == "replace_declared_placeholder":
+            extension = ".parquet"
         new_path = stem + "_review_" + uuid.uuid4().hex + extension
         pending_path = stem + "_pending_" + uuid.uuid4().hex + extension
-        saved = save_dataframe(after, pending_path)
+        saved = _save_review_output(after, pending_path, decimal_types)
         if saved != pending_path:
             raise ValueError("Output format changed during review")
         verify_serialized_output(after, pending_path)
+        if decimal_types:
+            restored = load_dataset(pending_path).dataframe
+            for decimal_column in decimal_types:
+                if any(not _same_value(old, new) for old, new in zip(after[decimal_column], restored[decimal_column])):
+                    raise ValueError("Fixed decimal failed exact typed round-trip")
         if source_sha256(record["source_path"]) != record["source_hash"]:
             raise ValueError("Source changed during review")
         if source_sha256(record["output_path"]) != record["output_hash"]:
@@ -490,7 +571,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         with open(log_path, "x", encoding="utf-8") as handle:
             for pos, old, new in edits:
                 def value_digest(v):
-                    return hashlib.sha256((salt + "\x00" + v).encode("utf-8")).hexdigest()
+                    return hashlib.sha256((salt + "\x00" + type(v).__name__ + ":" + _display_value(v)).encode("utf-8")).hexdigest()
                 handle.write(json.dumps({
                     "row": pos + 1, "column": column,
                     "before_digest": value_digest(old), "after_digest": value_digest(new),
@@ -513,6 +594,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         record["approved_cells"] += len(edits)
         record["output_path"] = new_path
         record["output_hash"] = new_hash
+        record["decimal_types"] = decimal_types
         next_token = secrets.token_urlsafe(32)
         record["token_hash"] = hashlib.sha256(next_token.encode()).hexdigest()
         connection.execute("UPDATE review_state SET record_json = ? WHERE run_id = ?", (json.dumps(record), run_id))
@@ -521,6 +603,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         return {
             "action": step["action"],
             "output_path": new_path,
+            "output_format": extension.lstrip("."),
             "changed_cells": len(edits),
             "approved_steps": record["approved_steps"],
             "approved_cells": record["approved_cells"],
