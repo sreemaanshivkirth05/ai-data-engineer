@@ -1,6 +1,8 @@
 import hashlib
+import numbers
 import os
 import uuid
+from decimal import Decimal, InvalidOperation
 import pandas as pd
 
 from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
@@ -225,6 +227,56 @@ def source_sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def verify_serialized_output(expected: pd.DataFrame, path: str) -> None:
+    """Read the pending file back and reject any unexpected value loss.
+
+    This is intentionally stricter than schema-only validation. Numeric
+    values may be rendered as text by conservative CSV parsing, but they must
+    preserve their decimal meaning. Text and protected values must match
+    exactly, including leading zeros and significant formatting.
+    """
+    restored = load_dataset(path).dataframe
+    if list(expected.columns) != list(restored.columns) or len(expected) != len(restored):
+        raise ValueError("Saved dataset changed its schema or row count")
+
+    def missing(value):
+        try:
+            return bool(pd.isna(value))
+        except (TypeError, ValueError):
+            return False
+
+    def matches(original, recovered):
+        original_missing, recovered_missing = missing(original), missing(recovered)
+        if original_missing or recovered_missing:
+            return original_missing and recovered_missing
+        if isinstance(original, str):
+            return isinstance(recovered, str) and original == recovered
+        if isinstance(original, numbers.Number):
+            if isinstance(original, bool) or isinstance(recovered, bool):
+                return original == recovered and type(original) is type(recovered)
+            if not isinstance(recovered, (numbers.Number, str)):
+                return False
+            try:
+                return Decimal(str(original)) == Decimal(str(recovered))
+            except (InvalidOperation, ValueError):
+                return False
+        try:
+            return bool(original == recovered)
+        except (TypeError, ValueError):
+            return False
+
+    for column in expected.columns:
+        for row_index, (original, recovered) in enumerate(
+            zip(expected[column], restored[column]), start=1
+        ):
+            if not matches(original, recovered):
+                # Don't disclose source values in logs or exceptions.
+                raise ValueError(
+                    f"Saved output failed round-trip fidelity check for column "
+                    f"{column!s} at data row {row_index}"
+                )
+
+
 def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     os.makedirs("outputs/cleaner/cleaned_files", exist_ok=True)
 
@@ -282,7 +334,10 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
         saved_path = save_dataframe(cleaned_df, temporary_path)
         if saved_path != temporary_path:
             raise ValueError("Unexpected output format during cleaning publication")
-        # Only after all invariants are satisfied is the file made available.
+        verify_serialized_output(cleaned_df, saved_path)
+        if source_sha256(dataset_path) != source_digest:
+            raise ValueError("Source file changed during output serialization")
+        # Only after in-memory and disk round-trip checks pass do we publish.
         os.replace(saved_path, output_path)
     finally:
         if os.path.exists(temporary_path):
