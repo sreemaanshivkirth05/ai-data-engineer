@@ -180,7 +180,7 @@ export function App1() {
                   {check.below_minimum !== undefined && <p className="mt-1">{check.below_minimum} below minimum · {check.above_maximum} above maximum · {check.unparseable_rows} nonnumeric or unverifiable. No clipping.</p>}
                   {!!check.candidate_rows && <p className="mt-1">{check.candidate_rows} candidates (preview only)</p>}
                   {check.placeholder_rows !== undefined && <p className="mt-1">{check.placeholder_rows} declared placeholders · {check.undeclared_blank_rows ?? 0} undeclared blanks</p>}
-                  <p className="mt-1">{check.status === "violations" ? "Rule violations detected." : check.status === "no_values" ? "No populated values to check." : "Declared check passed."} No declared-rule corrections applied.</p>
+                  <p className="mt-1">{check.status === "violations" ? "Rule violations detected." : check.status === "no_values" ? "No populated values to check." : "Declared check passed."} Source check, before reviewed edits.</p>
                 </div>
               ))}
               {overview.latest_cleaning_run.spreadsheet_risk_detected && (
@@ -188,6 +188,7 @@ export function App1() {
                   Spreadsheet-formula-like text was detected. The output was saved as Parquet to preserve the data without exposing a spreadsheet formula.
                 </p>
               )}
+              {overview.latest_cleaning_run.resource_usage && <p className="text-xs text-[#9baabc]">Bounded in-memory processing · {overview.latest_cleaning_run.resource_usage.rows} rows · {overview.latest_cleaning_run.resource_usage.dataframe_bytes} dataframe bytes.</p>}
               {overview.latest_cleaning_run.output_format && (
                 <p className="text-xs text-[#9baabc]">
                   Validated export: {overview.latest_cleaning_run.output_format.toUpperCase()}
