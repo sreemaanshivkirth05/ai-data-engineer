@@ -161,6 +161,12 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
     planner = CleaningPlannerAgent()
     plan    = planner.run(dataset_profile, business_requirements)
 
+    # Deterministically identify review-only text whitespace issues even when
+    # the LLM planner overlooks them. No automatic execution is granted.
+    from engineer_runtime.review_approvals import propose_whitespace_rules
+    whitespace_suggestions = propose_whitespace_rules(working_df)
+    plan.setdefault("cleaning_steps", []).extend(whitespace_suggestions)
+
     # ── Execute cleaning steps ───────────────────────────────────
     cleaning_preview = preview_plan(working_df, plan.get("cleaning_steps", []))
     cleaned_df, execution_log = apply_cleaning_steps(
@@ -266,10 +272,12 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
             else "validated"
         ),
         "source_sha256":           source_digest,
+        "original_dataset_path":  dataset_path,
         "dataset_profile":         dataset_profile,
         "quality_diagnostics":     quality_diagnostics,
         "source_warnings":         dataset_bundle.warnings,
         "cleaning_preview":        cleaning_preview,
+        "reviewable_suggestions": whitespace_suggestions,
         "cleaning_validation":     validation,
         "cleaning_audit":          audit,
         "dataset_profile_markdown": dataset_markdown,
