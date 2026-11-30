@@ -300,6 +300,10 @@ def _db():
     connection = sqlite3.connect(os.path.join(storage_root(), "audit.sqlite3"), timeout=15)
     connection.execute("PRAGMA busy_timeout=15000")
     connection.execute("CREATE TABLE IF NOT EXISTS review_state (run_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS rollback_events (
+        run_id TEXT PRIMARY KEY, occurred_at TEXT NOT NULL, session_digest TEXT NOT NULL,
+        before_hash TEXT NOT NULL, restored_hash TEXT NOT NULL, reverted_cells INTEGER NOT NULL,
+        reverted_steps INTEGER NOT NULL)""")
     connection.execute("""
         CREATE TABLE IF NOT EXISTS runs (
           run_id TEXT PRIMARY KEY, session_digest TEXT NOT NULL,
@@ -363,6 +367,8 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
         "run_id": run_id, "session_digest": _session_digest(session_id),
         "source_path": source_path, "source_hash": source_hash,
         "output_path": output_path, "output_hash": output_hash,
+        "initial_output_path": output_path, "initial_output_hash": output_hash,
+        "rolled_back": False,
         "policy_version": POLICY_VERSION, "created_at": utcnow(),
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
         "audit_salt": secrets.token_hex(32),
@@ -448,6 +454,8 @@ def review_page_data(run_id, session_id, token):
         "run_id": record["run_id"], "choices": choices,
         "approved_steps": record["approved_steps"],
         "approved_cells": record["approved_cells"],
+        "can_rollback": bool(record.get("initial_output_path") and record["approved_steps"] and not record.get("rolled_back")),
+        "rolled_back": bool(record.get("rolled_back")),
         "policy_version": POLICY_VERSION,
         "expires_at": (datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds())).isoformat(),
     }
@@ -516,6 +524,8 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         item = next((i for i in record["steps"] if i["fingerprint"] == fingerprint), None)
         if item is None or item["status"] != "pending":
             raise ValueError("Unknown or previously approved rule")
+        if record.get("rolled_back"):
+            raise ValueError("Review closed by rollback; rerun cleaning")
         step = item["step"]
         if step["action"] not in REVIEW_ACTIONS:
             raise ValueError("Rule is not allowed by current policy")
@@ -633,6 +643,57 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
                 pass
 
 
+def rollback_review(run_id, session_id, token, current_dataset_path):
+    """Restore the original validated export; retain all files and audit history.
+
+    The review is closed after rollback so its previous approvals cannot replay.
+    This reverts reviewed edits only, not original automatically verified casts.
+    """
+    connection = _db()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        record = _read_manifest(run_id, session_id, connection)
+        _require_active(record)
+        if not token or not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), record["token_hash"]):
+            raise ValueError("Review token expired or invalid")
+        if record.get("rolled_back") or not record.get("approved_steps") or not record.get("initial_output_path"):
+            raise ValueError("No reviewed corrections available to restore")
+        if current_dataset_path != record["output_path"]:
+            raise ValueError("Dataset changed since review")
+        original = record["initial_output_path"]
+        if source_sha256(record["source_path"]) != record["source_hash"]:
+            raise ValueError("Source changed; rollback blocked")
+        if source_sha256(record["output_path"]) != record["output_hash"]:
+            raise ValueError("Current output changed; rollback blocked")
+        if source_sha256(original) != record["initial_output_hash"]:
+            raise ValueError("Original validated output changed; rollback blocked")
+        reverted_steps, reverted_cells = record["approved_steps"], record["approved_cells"]
+        connection.execute("INSERT INTO rollback_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (record["run_id"], utcnow(), record["session_digest"], record["output_hash"],
+             record["initial_output_hash"], reverted_cells, reverted_steps))
+        record["output_path"] = original
+        record["output_hash"] = record["initial_output_hash"]
+        record["approved_steps"] = record["approved_cells"] = 0
+        record["decimal_types"] = {}
+        record["rolled_back"] = True
+        for item in record["steps"]:
+            item["status"] = "closed"
+        next_token = secrets.token_urlsafe(32)
+        record["token_hash"] = hashlib.sha256(next_token.encode()).hexdigest()
+        connection.execute("UPDATE review_state SET record_json=? WHERE run_id=?",
+                           (json.dumps(record), record["run_id"]))
+        connection.commit()
+        _write_mirror(record["run_id"], record)
+        return {"output_path": original, "output_format": os.path.splitext(original)[1][1:],
+                "reverted_steps": reverted_steps, "reverted_cells": reverted_cells,
+                "token": next_token}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def list_run_events(run_id, session_id):
     record = _read_manifest(run_id, session_id)
     connection = _db()
@@ -642,10 +703,14 @@ def list_run_events(run_id, session_id):
                       policy_version FROM approval_events WHERE run_id = ?
                ORDER BY event_id ASC""", (_review_id(run_id),),
         ).fetchall()
+        rollback = connection.execute("SELECT occurred_at, reverted_cells FROM rollback_events WHERE run_id=?", (_review_id(run_id),)).fetchone()
     finally:
         connection.close()
-    return [
+    events = [
         {"at": row[0], "actor": row[1], "changed_cells": row[2],
          "fingerprint": row[3][:16], "policy_version": row[4]}
         for row in rows
     ]
+    if rollback:
+        events.append({"at": rollback[0], "actor": "anonymous_session", "changed_cells": rollback[1], "fingerprint": "rollback", "policy_version": POLICY_VERSION})
+    return events
