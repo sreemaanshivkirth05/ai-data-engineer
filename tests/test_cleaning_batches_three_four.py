@@ -94,7 +94,7 @@ class CorrectionTests(unittest.TestCase):
 
     def test_two_reviewed_rules_apply_separately_and_preserve_invalid_dates(self):
         result = self.upload()
-        self.assertIn("eligible text correction(s)", result.text)
+        self.assertIn("eligible correction(s)", result.text)
         run = self.client.get("/api/studio/overview").json()["latest_cleaning_run"]
         self.assertEqual(run["reviewable_steps"], 2)
         self.assertEqual(run["resource_usage"]["engine"], "bounded_pandas")
