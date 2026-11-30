@@ -10,7 +10,7 @@ export type DatasetInfo = {
 export type MissingColumn = { name: string; missing: number };
 /** Version 1 of the backend's privacy-minimal Cleaner presentation contract. */
 export type CleaningRunStatus = {
-  schema_version: 1;
+  schema_version: 1 | 2;
   status: "validated" | "validated_pending_review" | "failed";
   headline: string;
   description: string;
@@ -19,6 +19,10 @@ export type CleaningRunStatus = {
   converted_cells?: number;
   execution_engine?: string;
   review_required_steps: number;
+  reviewable_steps?: number;
+  approved_steps?: number;
+  approved_cells?: number;
+  policy_version?: string;
   failed_steps: number;
   changes_applied: boolean;
   source_issue_count: number;
