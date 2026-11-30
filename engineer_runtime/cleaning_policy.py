@@ -128,6 +128,8 @@ def assess_step(df, step):
     if not isinstance(step, dict):
         return False, "Invalid cleaning step"
     action, column = step.get("action"), step.get("column")
+    if step.get("contract_read_only") is True:
+        return False, "Declared source contract is read-only; this column must not change"
     if action not in SUPPORTED_ACTIONS:
         return False, "Unknown cleaning action"
     if action == "remove_duplicates":
