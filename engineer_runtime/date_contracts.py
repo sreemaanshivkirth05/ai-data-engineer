@@ -44,11 +44,10 @@ def evaluate_date_contract(frame: pd.DataFrame, column: str = "", format_label: 
             missing += 1
             continue
         checked += 1
-        if isinstance(value, pd.Timestamp):
-            # Excel/datetime sources can be validated without changing them.
-            is_valid = (not pd.isna(value) and value.strftime(pattern) == str(value.date()))
-        elif isinstance(value, (datetime, date)):
-            is_valid = value.strftime(pattern) == value.isoformat()[:10]
+        if isinstance(value, (pd.Timestamp, datetime, date)):
+            # A typed date no longer contains its original lexical format.
+            # Don't claim that a text-format contract has been satisfied.
+            is_valid = False
         elif isinstance(value, str):
             try:
                 parsed = datetime.strptime(value, pattern)
@@ -76,4 +75,5 @@ def evaluate_date_contract(frame: pd.DataFrame, column: str = "", format_label: 
         "example_invalid_rows": invalid_rows,
         "changes_applied": False,
         "source_values_preserved": True,
+        "source_text_only": True,
     }
