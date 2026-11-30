@@ -1005,7 +1005,7 @@ async def studio_overview(request: Request):
                     for column in frame.columns
                 ]
                 diagnostics.sort(key=lambda item: item["missing"], reverse=True)
-                diagnostics = diagnostics[:8]
+                diagnostics = diagnostics[:100]
         except Exception:
             message = "Dataset profiling is unavailable for this file."
     payload = {
