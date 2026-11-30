@@ -70,12 +70,8 @@ def _safe_numeric_cast(series):
         for value in non_null:
             if not isinstance(value, str) or not _CANONICAL_DECIMAL.fullmatch(value):
                 return False, "Noncanonical numeric text requires review (format/leading zeros/precision)"
-            if value.startswith("-0") and value != "-0":
-                # Reject negative zero representations, e.g. -0.5 is valid.
-                if value.startswith("-0.") and Decimal(value) != 0:
-                    pass
-                else:
-                    return False, "Signed zero needs review"
+            if value.startswith("-0") and Decimal(value) == 0:
+                return False, "Signed zero needs review"
         converted = pd.to_numeric(series, errors="raise")
     except (ValueError, TypeError, OverflowError, InvalidOperation):
         return False, "Numeric conversion failed or exceeded a supported range"
