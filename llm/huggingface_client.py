@@ -13,7 +13,7 @@ class HuggingFaceClient:
         if not self.api_key:
             raise ValueError("HF_TOKEN missing in .env")
 
-        self.client = InferenceClient(api_key=self.api_key)
+        self.client = InferenceClient(api_key=self.api_key, timeout=25)
 
     def generate(self, prompt: str, max_tokens: int = 1400) -> str:
         response = self.client.chat.completions.create(
