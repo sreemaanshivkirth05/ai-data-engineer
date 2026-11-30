@@ -1,3 +1,34 @@
+# Cleaner release hardening — rollback, large-file validation and retention
+
+## Latest additions
+
+- Reviewed edits can be rolled back to the initial hash-verified validated export, with an append-only rollback event. The review closes and tokens rotate; automatic casts in the initial export are retained. Recovery across SQLite and the session file is still not a single crash-atomic transaction.
+- The `/clean/large` workflow scans CSV/TSV without loading a dataframe. It supports exact text composite keys and explicit decimal bounds, reports every flagged row in a downloadable quarantine index, and never deletes rows or replaces the shared dataset. Its temporary disk-backed index is discarded after scanning. It is a validation-only, synchronous request flow, not a distributed correction engine or persistent job queue.
+- The streaming file limit is the lower of CLEANER_STREAM_MAX_BYTES (default 256 MiB) and MAX_UPLOAD_BYTES (default 100 MiB). Default scan budgets: 2 million rows, 200 columns, 50 million cells, 512 MiB SQLite main database. One scan per worker is allowed; deployment-level quotas and peak temporary-disk measurement remain necessary.
+- New runs register hashes of source and every reviewed output. An offline retention command can remove old, inactive registered files, skipping active session references, shared ownership, changed hashes and legacy untracked runs. Audit metadata and cell digests remain. Stop the app first; the default is dry-run. Interrupted purges require operator review.
+- A live provider smoke command is available, requiring explicit opt-in and configured model credentials. It sends synthetic metadata only. Real-provider runs have not been verified by this change.
+
+## Commands
+
+```text
+python -m engineer_runtime.cleaner_retention --days 30
+python -m engineer_runtime.cleaner_provider_smoke --live
+python -m engineer_runtime.cleaner_benchmark
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+Only use `--apply` for retention after inspecting the dry run and stopping the app. No actual project data was deleted during development.
+
+## Release status
+
+Local single-user development: rollback, bounded cleaning, streaming validation and retention implementations are available for automated and final manual verification.
+
+Production remains **not ready**: enterprise authentication/authorization is not integrated (production approvals remain disabled); real distributed/out-of-core correction, a durable job queue, safe duplicate deletion and explicit-value imputation are not implemented; live provider verification, representative independent labeled benchmarks and final manual/browser checks remain open. Storage retention requires an operator-selected policy and deployment-specific backup/recovery. Do not claim universal cleaning accuracy.
+
+The previous roadmap below is historical; this section supersedes its release status.
+
+---
+
 # Cleaning module — combined batches 3 and 4
 
 ## Implemented in this batch
