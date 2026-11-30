@@ -56,6 +56,49 @@ Tests in `tests/test_cleaning_execution_phase2c.py` and
 `tests/test_cleaner_ui_contract.py` guard the restricted execution policy,
 source immutability, honest review counts and UI/API consistency.
 
+## Phase 2D — explicit, session-bound corrections and private audit
+
+The conservative automatic rule engine is unchanged: **only exact numeric casts
+are automatic**. Phase 2D introduces one separate, user-confirmed action:
+`trim_whitespace` removes **ASCII outer spaces** from eligible *non-sensitive
+text* columns. It never removes all-whitespace values, converts types, modifies
+protected fields, deletes rows, guesses dates, imputes nulls or clips outliers.
+Values that could expose spreadsheet formulas and columns containing common
+PII-like patterns are blocked. Large changes are limited to 10,000 cells
+per reviewed rule.
+
+The backend detects eligible rows deterministically; they appear as
+`review_required` until the user opens `/clean/review`, sees quoted
+before/after examples and ticks an explicit confirmation checkbox.
+
+An approval is bound to the **current browser session, immutable run UUID,
+original source SHA-256, policy version and full step fingerprint**. A
+one-time review token prevents ordinary cross-site form submissions; the
+executor checks source and current-output hashes again immediately before
+saving. Replay and cross-session requests are rejected. Every execution
+creates a new validated output file and appends a SQLite audit event plus
+private per-cell salted before/after digests (row positions, field names,
+not the raw contents). Previous validated outputs are not overwritten.
+
+`engineer_runtime/review_approvals.py` owns this narrow executor and review
+manifest. The session only keeps the active review ID/token and the privacy-
+minimal `CleaningRunStatus` **v2**. `templates/cleaner_review.html` provides
+approval and history; `templates/engineer.html` and the React overview show
+review availability and approved-cell counts.
+
+**Scope and limits:** Approval is by the bearer of the existing anonymous
+browser session; this is NOT an authenticated enterprise approver, RBAC,
+an organizational audit identity or legal authorization. The SQLite trail
+is append-only through this application but has no tamper-evident external
+retention or crash-atomic transaction spanning database and file storage.
+Production deployment requires authentication, key management, storage
+retention/cleanup, stronger PII classification, encryption at rest and
+access-controlled review authorization. For now only run this as a local
+or trusted single-user development workspace.
+
+Test via `tests/test_cleaner_review_approvals.py` and the regular backend/React
+CI workflows. Browser visuals and accessibility require a manual pass.
+
 ## Mandatory change checklist
 
 When adding or changing a Cleaner backend feature:
