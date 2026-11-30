@@ -8,22 +8,12 @@ import pandas as pd
 from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
 from agents.engineer_agents.cleaning_planner_agent import CleaningPlannerAgent
 from engineer_runtime.cleaning_policy import assess_step
+from engineer_runtime.authorized_execution import (
+    EXECUTION_ENGINE_VERSION, estimate_review_impact, execute_verified_cast,
+)
 from engineer_runtime.data_quality import diagnose_dataframe
 from engineer_runtime.cleaning_review import preview_plan, validate_result, audit_record
 from data_access.loaders import load_dataset, save_dataframe
-
-
-SENTINEL_VALUES = {"ERROR", "UNKNOWN", "N/A", "NULL", "?", ""}
-
-
-def replace_sentinel_values(df: pd.DataFrame) -> pd.DataFrame:
-    """Replace common placeholder strings with NaN before profiling."""
-    cleaned = df.copy()
-    for col in cleaned.columns:
-        cleaned[col] = cleaned[col].apply(
-            lambda x: None if str(x).strip().upper() in SENTINEL_VALUES else x
-        )
-    return cleaned
 
 
 def preview_records(df: pd.DataFrame):
@@ -40,179 +30,50 @@ def safe_missing_pct(df: pd.DataFrame) -> float:
     return 0.0 if pd.isna(value) else round(value, 2)
 
 
-def smart_title(value):
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return None
-    value = str(value).strip()
-    if not value or value.upper() in SENTINEL_VALUES:
-        return None
-    # Preserve all-caps short codes (e.g. "US", "CA")
-    if value.upper() == value and len(value) <= 4:
-        return value
-    return value.title()
-
-
-def _parse_date_series(series: pd.Series) -> pd.Series:
-    """
-    Robustly parse a date column that may contain mixed formats.
-    Tries dayfirst=False first, then dayfirst=True for any failures.
-    """
-    # First pass: standard ISO / US format
-    parsed = pd.to_datetime(series, errors="coerce", dayfirst=False)
-    # Second pass: for values that still failed, try dayfirst
-    failed_mask = parsed.isna() & series.notna() & (series.astype(str).str.strip() != "")
-    if failed_mask.any():
-        retry = pd.to_datetime(series[failed_mask], errors="coerce", dayfirst=True)
-        parsed = parsed.copy()
-        parsed[failed_mask] = retry
-    return parsed
-
-
 def apply_cleaning_steps(df: pd.DataFrame, steps: list):
+    """Execute ONLY transformations authorized by the deterministic policy.
+
+    Review-required steps are never passed to any mutation function. The old
+    unsafe branches for imputation, text/date guessing, clipping and deletion
+    have been removed. A failed *authorized* transformation triggers the
+    validation gate and prevents output publication.
+    """
     cleaned = df.copy()
     execution_log = []
 
     for step in steps:
+        if not isinstance(step, dict):
+            execution_log.append({
+                "action": None, "column": None, "status": "failed",
+                "error": "Invalid cleaning-plan step structure",
+            })
+            continue
         action = step.get("action")
-        col    = step.get("column")
-        params = step.get("parameters", {}) or {}
-
+        column = step.get("column")
         allowed, policy_reason = assess_step(cleaned, step)
         if not allowed:
-            execution_log.append({"action": action, "column": col, "status": "review_required", "reason": policy_reason})
+            impact = estimate_review_impact(cleaned, step)
+            execution_log.append({
+                "action": action,
+                "column": column,
+                "status": "review_required",
+                "reason": policy_reason,
+                "candidate_rows": impact["candidate_rows"],
+                "impact_basis": impact["basis"],
+            })
             continue
 
         try:
-            if action == "replace_invalid_values" and col in cleaned.columns:
-                invalid_values = {
-                    str(v).strip().upper()
-                    for v in params.get("invalid_values", ["ERROR", "UNKNOWN", "N/A", "NULL", "?", ""])
-                }
-                cleaned[col] = cleaned[col].apply(
-                    lambda x: None if str(x).strip().upper() in invalid_values else x
-                )
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            elif action == "fill_missing" and col in cleaned.columns:
-                strategy = str(params.get("strategy", "mode")).lower().strip()
-
-                if pd.api.types.is_datetime64_any_dtype(cleaned[col]):
-                    mode_val = cleaned[col].dropna().mode()
-                    if len(mode_val) > 0:
-                        cleaned[col] = cleaned[col].fillna(mode_val.iloc[0])
-                else:
-                    numeric_version  = pd.to_numeric(cleaned[col], errors="coerce")
-                    non_null_count   = int(cleaned[col].notna().sum())
-                    numeric_hit_rate = numeric_version.notna().sum() / max(non_null_count, 1)
-                    is_numeric_like  = non_null_count > 0 and numeric_hit_rate >= 0.5
-
-                    if strategy == "median" and is_numeric_like:
-                        cleaned[col] = numeric_version.fillna(numeric_version.median())
-                    elif strategy == "mean" and is_numeric_like:
-                        cleaned[col] = numeric_version.fillna(numeric_version.mean())
-                    else:
-                        mode_val = cleaned[col].dropna().mode()
-                        if len(mode_val) > 0:
-                            cleaned[col] = cleaned[col].fillna(mode_val.iloc[0])
-
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            elif action == "cast_type" and col in cleaned.columns:
-                target_type = str(params.get("target_type", "string")).lower().strip()
-
-                if target_type == "number":
-                    cleaned[col] = pd.to_numeric(cleaned[col], errors="coerce")
-                elif target_type == "datetime":
-                    cleaned[col] = _parse_date_series(cleaned[col])
-                else:
-                    cleaned[col] = cleaned[col].astype(str)
-
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            elif action == "standardize_text" and col in cleaned.columns:
-                # Strip + collapse whitespace first
-                cleaned[col] = (
-                    cleaned[col]
-                    .astype(str)
-                    .str.strip()
-                    .str.replace(r"\s+", " ", regex=True)
-                )
-                style = str(params.get("style", "title")).lower().strip()
-                if style == "lower":
-                    cleaned[col] = cleaned[col].str.lower()
-                elif style == "upper":
-                    cleaned[col] = cleaned[col].str.upper()
-                else:
-                    cleaned[col] = cleaned[col].apply(smart_title)
-
-                # Replace sentinel strings that survived as strings
-                cleaned[col] = cleaned[col].replace(
-                    {"Nan": None, "None": None, "nan": None, "": None,
-                     "N/A": None, "Null": None, "NULL": None}
-                )
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            elif action == "standardize_date" and col in cleaned.columns:
-                output_format = str(params.get("format", "%Y-%m-%d")).strip() or "%Y-%m-%d"
-                # Use robust parser so mixed-format dates don't silently become NaT
-                dt_series = _parse_date_series(cleaned[col])
-                cleaned[col] = dt_series.dt.strftime(output_format)
-                # Where the original was null/NaT, put None back rather than "NaT"
-                cleaned[col] = cleaned[col].where(dt_series.notna(), None)
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            elif action == "remove_duplicates":
-                before_rows = len(cleaned)
-                subset = params.get("subset")
-                cleaned = cleaned.drop_duplicates(subset=subset if subset else None)
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied",
-                    "rows_removed": int(before_rows - len(cleaned)),
-                    "reason": step.get("reason", "")
-                })
-
-            elif action == "clip_outliers" and col in cleaned.columns:
-                numeric_series = pd.to_numeric(cleaned[col], errors="coerce")
-                valid = numeric_series.dropna()
-                if len(valid) > 0:
-                    q1    = valid.quantile(0.25)
-                    q3    = valid.quantile(0.75)
-                    iqr   = q3 - q1
-                    lower = q1 - 1.5 * iqr
-                    upper = q3 + 1.5 * iqr
-                    cleaned[col] = numeric_series.clip(lower=lower, upper=upper)
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "applied", "reason": step.get("reason", "")
-                })
-
-            else:
-                execution_log.append({
-                    "action": action, "column": col,
-                    "status": "skipped",
-                    "reason": f"Unsupported action or column not found: {action} / {col}"
-                })
-
-        except Exception as e:
+            # Executor independently rechecks the policy. Its only implemented
+            # action is lossless numeric casting; there is no generic "force".
+            cleaned, operation = execute_verified_cast(cleaned, step)
+            execution_log.append(operation)
+        except (ValueError, TypeError, OverflowError, ArithmeticError) as exc:
             execution_log.append({
-                "action": action, "column": col,
-                "status": "failed", "error": str(e)
+                "action": action,
+                "column": column,
+                "status": "failed",
+                "error": f"Verified execution rejected: {type(exc).__name__}",
             })
 
     return cleaned, execution_log
@@ -368,8 +229,14 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = ""):
         outcome = "changes_applied"
     else:
         outcome = "no_changes"
+    converted_cells = sum(
+        int(item.get("cells_converted", 0))
+        for item in execution_log if item.get("status") == "applied"
+    )
     cleaning_summary = {
         "outcome": outcome,
+        "execution_engine": EXECUTION_ENGINE_VERSION,
+        "converted_cells": converted_cells,
         "applied_steps": int(validation["applied_steps"]),
         "review_required_steps": pending_reviews,
         "failed_steps": int(validation["failed_steps"]),
