@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import threading
+import time
 from queue import Queue, Empty
 
 from llm.huggingface_client import HuggingFaceClient
@@ -77,7 +78,9 @@ class CleaningPlannerAgent:
     def run(self, dataset_profile, business_requirements=""):
         # Free-text requirements and raw sample values never leave this planner.
         # Structured business contracts are evaluated independently by Python.
+        started = time.monotonic()
         reason = "ai_not_enabled"
+        diagnostic = "not_requested"
         if self.allow_ai:
             if self.provider in {"ollama", "huggingface"}:
                 try:
@@ -87,21 +90,35 @@ class CleaningPlannerAgent:
                     plan = json.loads(response, object_pairs_hook=_unique_object,
                                       parse_constant=_reject_constant)
                     result = self._validate_plan(plan, dataset_profile)
-                    return self._annotate(result, "ai", "model_plan_validated")
+                    return self._annotate(result, "ai", "model_plan_validated", "validated_response", started)
                 except Exception as exc:
                     # Never emit raw provider responses, prompts or error messages.
                     logger.warning("Cleaning planner fallback: %s", type(exc).__name__)
                     reason = "provider_or_response_error"
+                    # Bounded, non-secret categories only; never include error text.
+                    if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower():
+                        diagnostic = "timeout"
+                    elif getattr(getattr(exc, "response", None), "status_code", None) in (401, 403):
+                        diagnostic = "authentication_or_permission"
+                    elif getattr(getattr(exc, "response", None), "status_code", None) == 429:
+                        diagnostic = "rate_limit"
+                    elif isinstance(exc, (ValueError, TypeError, KeyError, IndexError)):
+                        diagnostic = "configuration_or_invalid_response"
+                    else:
+                        diagnostic = "provider_error"
             else:
                 reason = "provider_unavailable"
-        return self._annotate(self._fallback_plan(dataset_profile), "deterministic", reason)
+                diagnostic = "unsupported_provider"
+        return self._annotate(self._fallback_plan(dataset_profile), "deterministic", reason, diagnostic, started)
 
-    def _annotate(self, plan, mode, reason):
+    def _annotate(self, plan, mode, reason, diagnostic, started):
         plan["planner_status"] = {
             "mode": mode,
             "requested_ai": self.allow_ai,
             "provider": self.provider if self.provider in {"ollama", "huggingface"} else "deterministic",
             "reason": reason,
+            "diagnostic": diagnostic,
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
             "omitted_steps": int(plan.pop("_omitted_steps", 0)),
             "omitted_issues": int(plan.pop("_omitted_issues", 0)),
             "omitted_checks": int(plan.pop("_omitted_checks", 0)),
