@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from engineer_runtime.streaming_validation import scan_delimited
+from engineer_runtime.streaming_corrections import preview_corrections, digest_file
+from engineer_runtime.studio_access import approval_permitted, actor_label
 
 
 class Cancelled(Exception):
@@ -59,7 +61,7 @@ def db():
 
 
 def _public(row):
-    return {"id": row["id"], "state": row["state"], "stage": row["stage"],
+    return {"id": row["id"], "kind": json.loads(row["options"]).get("kind", "validation"), "state": row["state"], "stage": row["stage"],
             "rows_processed": row["rows"], "attempt": row["attempt"],
             "created_at": row["created"], "updated_at": row["updated"],
             "cancel_requested": bool(row["cancel"]), "error": row["error"],
@@ -67,9 +69,17 @@ def _public(row):
 
 
 def enqueue(owner, source, options):
-    path = Path(source).resolve()
-    if path.parent != root() or not path.is_file() or path.is_symlink():
+    original = Path(source)
+    path = original.resolve()
+    if path.parent != root() or not path.is_file() or original.is_symlink():
         raise ValueError("Job source must be a private staged file")
+    options = dict(options)
+    if options.get("kind") == "correction_preview":
+        if not approval_permitted():
+            raise ValueError("Approver role required")
+        options["source_hash"] = digest_file(path)
+    elif "kind" in options:
+        raise ValueError("Unknown job kind")
     if len(json.dumps(options)) > 16000:
         raise ValueError("Job configuration too large")
     ident = uuid.uuid4().hex
@@ -104,6 +114,47 @@ def report_path(owner, ident):
             path = Path(row["report"])
             if path.parent.resolve() == root() and path.is_file() and not path.is_symlink():
                 return str(path)
+    return None
+
+
+def _private_file(path):
+    file = Path(path)
+    return file.parent.resolve() == root() and file.is_file() and not file.is_symlink()
+
+
+def approve_correction(owner, ident, expected_hash):
+    """Authorize release of an exact, verified preview; never overwrite shared data."""
+    if not approval_permitted():
+        raise ValueError("Approver role required")
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded'", (ident, owner)).fetchone()
+        if not row:
+            raise ValueError("Completed preview unavailable")
+        result = json.loads(row["result"] or "{}")
+        if (result.get("kind") != "correction_preview" or result.get("approved")
+                or result.get("output_sha256") != expected_hash):
+            raise ValueError("Preview is stale or already approved")
+        if not result["duplicate_rows_removed"] and not result["filled_cells"]:
+            raise ValueError("No corrections to approve")
+        output = Path(row["report"]).with_suffix(".parquet")
+        for path, key in ((row["source"], "source_sha256"), (row["report"], "report_sha256"), (output, "output_sha256")):
+            if not _private_file(path) or digest_file(path) != result[key]:
+                raise ValueError("Preview or source integrity verification failed")
+        result.update(approved=True, changes_applied=True, approved_at=time.time(), approved_by=actor_label())
+        conn.execute("UPDATE jobs SET result=?,updated=? WHERE id=?", (json.dumps(result), time.time(), ident))
+        return result
+
+
+def correction_path(owner, ident):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded'", (ident, owner)).fetchone()
+        if row and row["report"]:
+            result = json.loads(row["result"] or "{}")
+            if result.get("kind") == "correction_preview" and result.get("approved"):
+                path = Path(row["report"]).with_suffix(".parquet")
+                if _private_file(path) and digest_file(path) == result.get("output_sha256"):
+                    return str(path)
     return None
 
 
@@ -175,11 +226,17 @@ def run_once():
     if not job:
         return False
     report = root() / (job["id"] + "_" + job["lease"] + ".csv")
+    output = report.with_suffix(".parquet")
     success = False
     try:
         checkpoint(job, "scanning", 0)
-        result = scan_delimited(job["source"], report,
-            progress=lambda stage, rows: checkpoint(job, stage, rows), **json.loads(job["options"]))
+        options = json.loads(job["options"])
+        kind = options.pop("kind", "validation")
+        progress = lambda stage, rows: checkpoint(job, stage, rows)
+        if kind == "correction_preview":
+            result = preview_corrections(job["source"], report, output, progress=progress, **options)
+        else:
+            result = scan_delimited(job["source"], report, progress=progress, **options)
         checkpoint(job, "publishing", result["rows"])
         success = finish(job, "succeeded", result=result, report=str(report))
     except Cancelled:
@@ -194,6 +251,7 @@ def run_once():
     finally:
         if not success:
             report.unlink(missing_ok=True)
+            output.unlink(missing_ok=True)
     return True
 
 
