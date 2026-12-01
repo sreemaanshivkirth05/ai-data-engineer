@@ -33,7 +33,7 @@
         <div><div class="cleaner-step">Run-bound approval</div><h2>Eligible corrections</h2></div>
         <span class="cleaner-state">{{ review.choices | length }} available</span>
       </div>
-      <p class="cleaner-muted">Policy {{ review.policy_version }} · Run {{ review.run_id }} · Approval scope: this anonymous browser session only (not an authenticated account). Expires {{ review.expires_at }}.</p>
+      <p class="cleaner-muted">Policy {{ review.policy_version }} · Run {{ review.run_id }} · Approval actor: {{ review.actor }} · Owned browser session. Expires {{ review.expires_at }}.</p>
       <div class="cleaner-stats">
         <div><strong>{{ review.approved_steps }}</strong><span>Approved rules</span></div>
         <div><strong>{{ review.approved_cells }}</strong><span>Approved cell edits</span></div>
@@ -81,7 +81,7 @@
     <details class="cleaner-panel cleaner-details" {% if review.events %}open{% endif %}>
       <summary>Approval history <span class="cleaner-muted">Append-only private audit entries</span></summary>
       <div class="cleaner-fold-body">
-        <p class="cleaner-muted">Audit records include timestamps, policy version, rule identity and salted value digests—not raw source values. This is anonymous session approval, not identity verification.</p>
+        <p class="cleaner-muted">Audit records include timestamps, policy version, rule identity and salted value digests—not raw source values. Authenticated mode records the configured account identity; local mode records anonymous session approval.</p>
         {% if review.events %}
         <div class="cleaner-table-scroll"><table>
           <thead><tr><th>Time (UTC)</th><th>Changed cells</th><th>Actor</th><th>Rule fingerprint</th></tr></thead>
