@@ -49,6 +49,15 @@ class StreamingValidationTests(unittest.TestCase):
                 scan_delimited(source, report)
             self.assertFalse(report.exists())
 
+    def test_blank_record_is_not_silently_skipped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.csv"
+            report = Path(folder) / "report.csv"
+            source.write_text("id,amount\n001,10\n\n002,20\n")
+            with self.assertRaisesRegex(ValueError, "Blank record"):
+                scan_delimited(source, report)
+            self.assertFalse(report.exists())
+
     def test_session_scoped_report_and_dashboard(self):
         client = TestClient(app)
         before = client.get("/api/studio/overview").json()["dataset"]

@@ -26,6 +26,17 @@ class StreamingCorrectionsTests(unittest.TestCase):
     def source(self):
         return b"id,region,amount\n001,,19.99\n001,,19.99\n002,North,10\n002,North,20\n002,North,10\n,West,30\n,West,30\n003, ,40\n"
 
+    def test_blank_record_cannot_be_removed_by_preview(self):
+        source = self.root / "blank.csv"
+        source.write_bytes(b"id,region\n001,North\n\n002,South\n")
+        report = self.root / "changes.csv"
+        output = self.root / "candidate.parquet"
+        with self.assertRaisesRegex(ValueError, "Blank record"):
+            preview_corrections(source, report, output, keys_json='["id"]',
+                                remove_duplicates=True, source_hash=digest_file(source))
+        self.assertFalse(report.exists())
+        self.assertFalse(output.exists())
+
     def test_exact_duplicates_only_and_literal_fill(self):
         src = self.root / "input.csv"
         src.write_bytes(self.source())

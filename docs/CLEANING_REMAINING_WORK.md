@@ -1,3 +1,21 @@
+# Cleaner dataset integrity verification — blank records
+
+CSV and TSV ingestion, streaming validation, and streaming correction previews
+now reject blank records rather than silently omitting them. An explicit row
+containing empty fields remains a valid record. A rejected upload does not
+publish a cleaning output or replace the active dataset; streaming previews
+do not publish partial reports or candidate files. Tests cover each path.
+
+Local verification: 161 backend tests passed. The synthetic cleaning and
+streaming benchmarks passed. These tests establish fidelity for the tested
+formats and fixtures, not correctness for every dataset or business meaning.
+
+Remaining Cleaner checks: broader dataset/format accuracy and security,
+real-world and stress measurements, the full Cleaner approval/rollback/download
+flow, manual browser verification, and live provider verification.
+
+---
+
 # Cleaner-only verification — queued source integrity
 
 Scope: Data Cleaner only. Data Analysis development and integration are deferred.

@@ -55,6 +55,22 @@ class StrictIngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected 2"):
             load_dataset(path)
 
+    def test_blank_csv_and_tsv_records_are_not_silently_dropped(self):
+        for name, content in (
+            ("blank.csv", "id,amount\n001,10\n\n002,20\n"),
+            ("blank.tsv", "id\tamount\n001\t10\n\n002\t20\n"),
+        ):
+            with self.subTest(name=name):
+                path = self.write(name, content)
+                with self.assertRaisesRegex(ValueError, "record 3 is blank"):
+                    load_dataset(path)
+
+    def test_explicitly_empty_csv_fields_remain_rows(self):
+        path = self.write("empty-field.csv", "id,amount\n001,10\n,\n002,20\n")
+        frame = load_dataset(path).dataframe
+        self.assertEqual(len(frame), 3)
+        self.assertTrue(pd.isna(frame.loc[1, "id"]))
+
     def test_headers_differing_only_by_case_are_rejected(self):
         path = self.write("case.csv", "Status,status\nNEW,closed\n")
         with self.assertRaisesRegex(ValueError, "Duplicate column labels"):

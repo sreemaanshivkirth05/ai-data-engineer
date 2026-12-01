@@ -92,7 +92,7 @@ def preview_corrections(source, report, output, *, separator=",", encoding="utf-
                     fill_index = headers.index(fill_column) if fill_column else None
                     for row in reader:
                         if not row:
-                            continue
+                            raise ValueError("Blank record in correction input")
                         total += 1
                         if len(row) != len(headers) or total > cap["rows"] or total * len(headers) > cap["cells"]:
                             raise ValueError("Malformed row or resource budget exceeded")
@@ -131,7 +131,7 @@ def preview_corrections(source, report, output, *, separator=",", encoding="utf-
                                 raise ValueError("Preview output exceeds disk budget")
                     for row in reader:
                         if not row:
-                            continue
+                            raise ValueError("Blank record in correction input")
                         position += 1
                         if len(row) != len(headers) or position > total:
                             raise ValueError("Source changed during preview")

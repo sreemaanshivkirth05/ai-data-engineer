@@ -170,7 +170,10 @@ def _read_delimited_preserving_keys(path: str, sep: str, encoding: str = "utf-8-
             missing_int = {name: False for name in headers}
             for record_number, row in enumerate(reader, start=2):
                 if not row:
-                    continue
+                    raise ValueError(
+                        f"Delimited record {record_number} is blank; remove it or "
+                        "provide explicit empty fields before importing."
+                    )
                 records_seen += 1
                 if budget:
                     check_shape(records_seen, len(headers), budget)

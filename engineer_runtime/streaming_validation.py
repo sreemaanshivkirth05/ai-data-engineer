@@ -95,7 +95,7 @@ def _scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
                 empty = [0] * len(headers)
                 for row in reader:
                     if not row:
-                        continue
+                        raise ValueError("Blank record in streaming input")
                     rows += 1
                     if rows > cap["rows"] or rows * len(headers) > cap["cells"]:
                         raise ValueError("Streaming row or cell budget exceeded")
