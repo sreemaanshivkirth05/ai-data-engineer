@@ -6,16 +6,32 @@
 {% block head_scripts %}<link rel="stylesheet" href="/static/cleaner-simple.css" />{% endblock %}
 {% block content %}
 <div class="cleaner-simple">
-  <header class="cleaner-page-header"><h1>Cleaner jobs</h1><p>Queued CSV / TSV validation runs continue in the separately launched worker. These jobs never replace the active dataset.</p></header>
+  <header class="cleaner-page-header"><h1>Cleaner jobs</h1><p>Queued CSV / TSV validation and correction previews continue in the separately launched worker. These jobs never replace the active dataset.</p></header>
   <div class="cleaner-actions"><a class="cleaner-secondary" href="/clean/large">New large-file scan</a><a class="cleaner-secondary" href="/clean/jobs">Refresh status</a></div>
   <p class="cleaner-muted">If a job stays queued, start the worker using <code>python -m engineer_runtime.cleaner_jobs</code>. A stable session signing secret is required to reopen your jobs after restarting the web server.</p>
   {% for job in jobs %}
   <section class="cleaner-panel" role="status">
-    <div class="cleaner-panel-heading"><h2>Scan {{ job.id[:8] }}</h2><span class="cleaner-state">{{ job.state | replace("_", " ") }}</span></div>
+    <div class="cleaner-panel-heading"><h2>{{ "Correction preview" if job.kind == "correction_preview" else "Scan" }} {{ job.id[:8] }}</h2><span class="cleaner-state">{{ job.state | replace("_", " ") }}</span></div>
     <p>{{ job.stage | replace("_", " ") }} · {{ job.rows_processed }} rows processed · Attempt {{ job.attempt }}</p>
     {% if job.cancel_requested and job.state == "running" %}<p>Cancellation requested. Waiting for a safe checkpoint.</p>{% endif %}
     {% if job.error %}<p>{{ job.error }}</p>{% endif %}
-    {% if job.result %}
+    {% if job.result and job.kind == "correction_preview" %}
+      <p>{{ job.result.rows }} original rows · {{ job.result.output_rows }} candidate rows · {{ job.result.duplicate_rows_removed }} identical duplicates removed in preview · {{ job.result.filled_cells }} empty fields filled in preview · {{ job.result.conflicting_key_groups }} conflicting key groups preserved.</p>
+      <p>Declared keys: {{ job.result.business_keys | join(", ") or "None" }}. {% if job.result.fill_column %}Empty fields in {{ job.result.fill_column }} → <code>{{ job.result.fill_value }}</code>.{% endif %} All output fields remain text.</p>
+      <a class="cleaner-secondary" href="/clean/jobs/{{ job.id }}/report">Download row-position change log</a>
+      {% if job.result.approved %}
+        <p>Approved by {{ job.result.approved_by }}. Original and active dataset unchanged.</p>
+        <a class="cleaner-primary" href="/clean/jobs/{{ job.id }}/output">Download approved Parquet</a>
+      {% elif studio_access().can_review and (job.result.duplicate_rows_removed or job.result.filled_cells) %}
+        <p>Private candidate only; download is blocked until approval.</p>
+        <form action="/clean/jobs/{{ job.id }}/approve" method="post" class="cleaner-review-form">
+          <input type="hidden" name="output_hash" value="{{ job.result.output_sha256 }}">
+          <input type="hidden" name="review_token" value="{{ review_token }}">
+          <label><input type="checkbox" name="confirm" value="yes" required> I reviewed the rules and change log and approve releasing this exact candidate.</label>
+          <button type="submit" class="cleaner-primary">Approve and release Parquet</button>
+        </form>
+      {% else %}<p>No eligible changes to approve, or approval permission is unavailable.</p>{% endif %}
+    {% elif job.result %}
       <p>{{ job.result.rows }} scanned · {{ job.result.quarantine_rows }} flagged. No data changed.</p>
       <a class="cleaner-secondary" href="/clean/jobs/{{ job.id }}/report">Download quarantine index</a>
     {% endif %}
