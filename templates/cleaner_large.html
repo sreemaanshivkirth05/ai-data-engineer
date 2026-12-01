@@ -24,6 +24,23 @@
       <a class="cleaner-secondary" href="/clean/jobs">View queued jobs</a>
     </form>
   </section>
+  {% if studio_access().can_review %}
+  <section class="cleaner-panel"><h2>Preview explicit corrections</h2>
+    <p>Creates a private Parquet candidate, not a published dataset. Every field remains text. Review the change counts and row-position log before approving release. Conflicting business-key rows and missing keys remain untouched.</p>
+    <form action="/clean/jobs/correction" method="post" enctype="multipart/form-data" class="cleaner-form">
+      <label for="correction_file">CSV / TSV source</label><input type="file" id="correction_file" name="dataset" accept=".csv,.tsv" required>
+      <label for="correction_separator">Separator</label><select id="correction_separator" name="separator"><option value=",">Comma</option><option value=";">Semicolon</option><option value="tab">Tab</option><option value="|">Pipe</option></select>
+      <label for="correction_encoding">Encoding</label><select id="correction_encoding" name="text_encoding"><option value="utf-8-sig">UTF-8</option><option value="latin-1">Latin-1</option></select>
+      <label for="correction_keys">Business keys (JSON array)</label><textarea id="correction_keys" name="business_keys" rows="2" placeholder='["order_id","line_number"]'></textarea>
+      <label><input type="checkbox" name="remove_duplicates" value="true"> Remove later identical records only when all rows sharing a complete key are identical</label>
+      <label for="fill_column">Optional empty-string fill column</label><input id="fill_column" name="fill_column" placeholder="region">
+      <label for="fill_value">Exact literal fill value</label><input id="fill_value" name="fill_value" placeholder="Unknown">
+      <p class="cleaner-muted">Only exactly empty fields are eligible, not whitespace or placeholder tokens. No statistical inference or numeric conversion. Protected and key columns cannot be filled.</p>
+      <label><input type="checkbox" name="confirm" value="yes" required> I authorize creating a private preview of these explicit rules.</label>
+      <button type="submit" class="cleaner-primary">Queue correction preview</button>
+    </form>
+  </section>
+  {% else %}<p class="cleaner-muted">Correction previews require the approver role.</p>{% endif %}
   {% if scan %}
   <section class="cleaner-panel" role="status"><h2>Last successful scan</h2>
     <div class="cleaner-stats"><div><strong>{{ scan.rows }}</strong><span>Rows scanned</span></div><div><strong>{{ scan.columns }}</strong><span>Columns</span></div><div><strong>{{ scan.empty_cells }}</strong><span>Empty text cells</span></div><div><strong>{{ scan.quarantine_rows }}</strong><span>Flagged rows</span></div></div>
