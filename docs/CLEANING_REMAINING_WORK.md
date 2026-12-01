@@ -1,3 +1,28 @@
+# Security verification update — background report integrity and access boundaries
+
+Background validation reports now store a SHA-256 digest when the worker
+publishes them. Downloads verify that digest, just as correction change-log
+downloads do. Altered reports and legacy reports without a stored digest are
+unavailable; submit a new scan for a verified report. The jobs page explains
+this recovery path. Existing files are not deleted or silently re-trusted.
+
+Added regression coverage for altered and legacy validation reports, authenticated
+account switching, credential rotation, and analyst restrictions on correction
+submission and approval. These tests verify existing ownership and role controls;
+they do not establish comprehensive security certification.
+
+Local verification: 155 backend tests passed; React production build passed.
+Both synthetic benchmarks passed. The build still warns about a JavaScript chunk
+larger than 500 kB. Live providers and manual browser testing were not run.
+
+Five release work areas remain: broader security verification, real-world and
+stress measurements, end-to-end Analysis integration, comprehensive manual browser
+verification, and live AI provider verification. The first three precede the
+planned manual walkthrough. Counts refer to work areas, not a guaranteed number
+of commits; additional findings can require fixes.
+
+---
+
 # Release hardening: job retention, provider diagnostics and streaming benchmark
 
 ## Implemented

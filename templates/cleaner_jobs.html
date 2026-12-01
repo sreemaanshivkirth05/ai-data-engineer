@@ -36,6 +36,7 @@
     {% elif job.result %}
       <p>{{ job.result.rows }} scanned · {{ job.result.quarantine_rows }} flagged. No data changed.</p>
       <a class="cleaner-secondary" href="/clean/jobs/{{ job.id }}/report">Download quarantine index</a>
+      <p class="cleaner-muted">Downloads require a verified report. If a report is unavailable or predates integrity verification, submit a new scan.</p>
     {% endif %}
     {% if job.state in ["queued", "running"] and not job.cancel_requested %}
     <form action="/clean/jobs/{{ job.id }}/cancel" method="post" class="cleaner-review-form">

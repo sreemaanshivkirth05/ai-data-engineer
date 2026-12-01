@@ -24,6 +24,7 @@ class StudioAccessTests(unittest.TestCase):
                                             ("analyst", "test-analyst-token", "analyst"))}
         env = patch.dict(os.environ, {"CLEANER_AUTH_ACCOUNTS": json.dumps(config),
                                       "PRIVATE_CLEANING_REVIEW_DIR": root.name,
+                                      "PRIVATE_CLEANER_JOB_DIR": str(self.root / "jobs"),
                                       "ENVIRONMENT": "development"})
         env.start()
         self.addCleanup(env.stop)
@@ -76,6 +77,34 @@ class StudioAccessTests(unittest.TestCase):
             headers={"Origin":"https://untrusted.example"},
             files={"dataset": ("x.csv", b"region\nNorth\n", "text/csv")})
         self.assertEqual(result.status_code, 403)
+
+    def test_job_access_isolated_after_account_switch_and_rotation(self):
+        response = self.client.post("/clean/jobs", auth=self.approver, files={
+            "dataset": ("x.csv", b"id,amount\n001,10\n", "text/csv")}, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        ident = self.client.get("/api/clean/jobs", auth=self.approver).json()["jobs"][0]["id"]
+        from engineer_runtime import cleaner_jobs
+        cleaner_jobs.run_once()
+        self.assertEqual(self.client.get(f"/clean/jobs/{ident}/report", auth=self.approver).status_code, 200)
+        saved_cookies = dict(self.client.cookies)
+        self.assertEqual(self.client.get("/api/clean/jobs", auth=self.analyst).json()["jobs"], [])
+        self.assertEqual(self.client.get(f"/clean/jobs/{ident}/report", auth=self.analyst).status_code, 404)
+        config = json.loads(os.environ["CLEANER_AUTH_ACCOUNTS"])
+        config["reviewer"]["token_sha256"] = hashlib.sha256(b"rotated-token").hexdigest()
+        with patch.dict(os.environ, {"CLEANER_AUTH_ACCOUNTS": json.dumps(config)}):
+            self.client.cookies.clear()
+            self.client.cookies.update(saved_cookies)
+            self.assertEqual(self.client.get("/api/clean/jobs", auth=self.approver).status_code, 401)
+            self.assertEqual(self.client.get("/api/clean/jobs", auth=("reviewer", "rotated-token")).json()["jobs"], [])
+
+    def test_analyst_cannot_queue_or_release_corrections(self):
+        response = self.client.post("/clean/jobs/correction", auth=self.analyst, files={
+            "dataset": ("x.csv", b"id,region\n001,\n", "text/csv")},
+            data={"fill_column": "region", "fill_value": "Unknown", "confirm": "yes"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.post("/clean/jobs/fake/approve", auth=self.analyst,
+                                         data={"confirm": "yes"}).status_code, 403)
+        self.assertEqual(self.client.get("/api/clean/jobs", auth=self.analyst).json()["jobs"], [])
 
     def test_unconfigured_production_denied(self):
         with patch.dict(os.environ, {"ENVIRONMENT":"production", "CLEANER_AUTH_ACCOUNTS":""}):

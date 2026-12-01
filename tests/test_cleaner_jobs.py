@@ -49,6 +49,27 @@ class CleanerJobTests(unittest.TestCase):
         self.assertEqual(outsider.post(f"/clean/jobs/{ident}/cancel", data={"confirm":"yes"}).status_code, 404)
         self.assertIsNone(client.get("/api/studio/overview").json()["dataset"])
 
+    def test_validation_report_integrity_and_legacy_rejection(self):
+        client = TestClient(app)
+        ident = self.submit(client)
+        jobs.run_once()
+        url = f"/clean/jobs/{ident}/report"
+        self.assertEqual(client.get(url).status_code, 200)
+        with jobs.db() as conn:
+            row = conn.execute("SELECT report,result FROM jobs WHERE id=?", (ident,)).fetchone()
+        path = Path(row["report"])
+        original = path.read_bytes()
+        path.write_bytes(b"row,reason\n999,fabricated\n")
+        self.assertEqual(client.get(url).status_code, 404)
+        path.write_bytes(original)
+        self.assertEqual(client.get(url).status_code, 200)
+        import json
+        result = json.loads(row["result"])
+        result.pop("report_sha256", None)
+        with jobs.db() as conn:
+            conn.execute("UPDATE jobs SET result=? WHERE id=?", (json.dumps(result), ident))
+        self.assertEqual(client.get(url).status_code, 404)
+
     def test_cancel_queued_and_running(self):
         client = TestClient(app)
         ident = self.submit(client)
