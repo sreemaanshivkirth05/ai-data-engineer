@@ -1,3 +1,60 @@
+# Release gate: background large-file correction previews
+
+The separate worker now also executes disk-backed CSV/TSV correction
+previews. This is a deliberately narrow out-of-core correction engine,
+not a general distributed transformation system.
+
+- Duplicate removal is opt-in and requires 1–8 declared business keys.
+  A complete key group is eligible only if **every original record in
+  that group is identical across all columns**. Keep the first record
+  in input order. Conflicting groups and incomplete keys are retained
+  in full, including identical repetitions inside conflicting groups.
+- Optional explicit imputation fills exactly empty CSV fields in one
+  named non-key, non-protected column with a user-entered nonempty text
+  literal. Whitespace, undeclared placeholders and nonempty values
+  remain unchanged. Sensitive-looking values and formula-like fill
+  literals are rejected. This is not statistical imputation or a
+  business-meaning inference engine.
+- The first pass builds a bounded SQLite key index; the second streams
+  candidate rows and a position-only change log to private files.
+  The Parquet candidate retains all fields as text, including numeric
+  spelling and empty strings. The verifier checks schema, row count,
+  ordered row digest and source hash before marking preview complete.
+- Explicit confirmation is required to queue a correction preview;
+  a second approval by the owner/approver is required before releasing
+  the exact output. Approval checks source, candidate and change-log
+  hashes. Approval identity/time and correction counts are persisted
+  in the SQLite job record. The report includes row positions and
+  reason codes, not original cell values. No existing file is replaced.
+- The Cleaner job UI shows proposed counts, the exact configured rules,
+  change-log download and explicit approval. The React overview shows
+  whether a correction preview is private or approved. Approved
+  Parquet downloads are separate from the shared dataset.
+
+## Usage
+
+Start the normal web app and the separate worker
+(`python -m engineer_runtime.cleaner_jobs`), then use /clean/large.
+Select the correction preview form, declare the rules, and review the
+result on /clean/jobs before approving release.
+
+## Limits and remaining work
+
+The default scan/upload budgets still apply. The key index and candidate
+output each have a disk budget; they are not a hard aggregate filesystem
+quota. Cancellation and deadlines remain cooperative. Job input, preview
+and report retention, crash/orphan recovery and representative load
+testing remain necessary. Source fields are text, not inferred numeric
+or typed null fields. Blank-field imputation assumes the user explicitly
+defines empty fields as missing; it does not resolve CSV lexical ambiguity.
+Duplicate eligibility does not prove business event equivalence without
+the user's authorization. Real provider tests, independent benchmarks,
+full security review and manual browser testing remain open.
+
+Regression coverage: tests/test_streaming_corrections.py.
+
+---
+
 # Release gate: persistent Cleaner validation jobs
 
 Large CSV/TSV validation now supports a separately launched worker and a
