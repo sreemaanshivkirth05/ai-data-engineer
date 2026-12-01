@@ -15,7 +15,9 @@
     <p>{{ job.stage | replace("_", " ") }} · {{ job.rows_processed }} rows processed · Attempt {{ job.attempt }}</p>
     {% if job.cancel_requested and job.state == "running" %}<p>Cancellation requested. Waiting for a safe checkpoint.</p>{% endif %}
     {% if job.error %}<p>{{ job.error }}</p>{% endif %}
-    {% if job.result and job.kind == "correction_preview" %}
+    {% if job.artifacts_retired %}
+      <p>Job artifacts expired under the storage retention policy. Job and approval history are retained; downloads and approvals are unavailable.</p>
+    {% elif job.result and job.kind == "correction_preview" %}
       <p>{{ job.result.rows }} original rows · {{ job.result.output_rows }} candidate rows · {{ job.result.duplicate_rows_removed }} identical duplicates removed in preview · {{ job.result.filled_cells }} empty fields filled in preview · {{ job.result.conflicting_key_groups }} conflicting key groups preserved.</p>
       <p>Declared keys: {{ job.result.business_keys | join(", ") or "None" }}. {% if job.result.fill_column %}Empty fields in {{ job.result.fill_column }} → <code>{{ job.result.fill_value }}</code>.{% endif %} All output fields remain text.</p>
       <a class="cleaner-secondary" href="/clean/jobs/{{ job.id }}/report">Download row-position change log</a>
