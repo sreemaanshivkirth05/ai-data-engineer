@@ -47,7 +47,9 @@ def scan_delimited(path, report_path, **options):
 
 
 def _scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
-                   keys_json="", range_column="", minimum="", maximum=""):
+                   keys_json="", range_column="", minimum="", maximum="", progress=None):
+    notify = progress or (lambda stage, rows: None)
+    notify("checking_input", 0)
     cap = streaming_limits()
     if min(cap.values()) <= 0:
         raise ValueError("Streaming limits must be positive")
@@ -124,21 +126,29 @@ def _scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
                             if reason:
                                 range_bad += 1
                                 connection.execute("INSERT INTO findings VALUES (?,?)", (rows, reason))
+                    if rows % 1000 == 0:
+                        notify("scanning", rows)
                     if rows % 10000 == 0:
                         connection.commit()
                 if not rows:
                     raise ValueError("Dataset has no records")
+            notify("checking_duplicates", rows)
             duplicates, groups = connection.execute(
                 "SELECT COALESCE(SUM(n),0), COUNT(*) FROM (SELECT COUNT(*) n FROM key_rows GROUP BY key_text HAVING COUNT(*)>1)"
             ).fetchone()
             connection.execute("""INSERT INTO findings
                 SELECT row_no, 'duplicate_key' FROM key_rows WHERE key_text IN
                 (SELECT key_text FROM key_rows GROUP BY key_text HAVING COUNT(*)>1)""")
+            notify("writing_report", rows)
             count = connection.execute("SELECT COUNT(DISTINCT row_no) FROM findings").fetchone()[0]
             with open(pending, "x", encoding="utf-8", newline="") as out:
                 writer = csv.writer(out)
                 writer.writerow(["data_row", "reason"])
-                writer.writerows(connection.execute("SELECT row_no, reason FROM findings ORDER BY row_no, reason"))
+                for i, finding in enumerate(connection.execute("SELECT row_no, reason FROM findings ORDER BY row_no, reason"), 1):
+                    writer.writerow(finding)
+                    if i % 1000 == 0:
+                        notify("writing_report", rows)
+            notify("publishing", rows)
             os.replace(pending, report)
             return {"rows": rows, "columns": len(headers), "empty_cells": sum(empty),
                     "duplicate_groups": groups, "duplicate_key_rows": duplicates,
