@@ -98,6 +98,8 @@ class StudioAccessMiddleware:
             if os.getenv("ENVIRONMENT", "").lower() == "production":
                 code = 409 if request.url.path.startswith("/clean/review") else 503
                 return await PlainTextResponse("Approvals disabled: authentication required.", status_code=code)(scope, receive, send)
+            if request.session.get("account_owner"):
+                request.session.clear()
             return await self.app(scope, receive, send)
         current = authenticate(request.headers.get("authorization", ""), configured)
         if not current:
