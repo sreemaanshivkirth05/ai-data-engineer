@@ -96,6 +96,19 @@ class StreamingCorrectionsTests(unittest.TestCase):
         self.assertTrue(status["latest_cleaner_job"]["result"]["approved"])
         self.assertIsNone(status["dataset"])
 
+    def test_changed_change_log_is_not_downloadable(self):
+        client = TestClient(app)
+        job = self.submit(client)
+        url = "/clean/jobs/" + job["id"] + "/report"
+        self.assertEqual(client.get(url).status_code, 200)
+        self.assertEqual(TestClient(app).get(url).status_code, 404)
+        with jobs.db() as conn:
+            path = Path(conn.execute("SELECT report FROM jobs WHERE id=?", (job["id"],)).fetchone()[0])
+        path.write_bytes(b"row,reason\n999,fabricated\n")
+        response = client.get(url)
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("fabricated", response.text)
+
     def test_tampered_candidate_cannot_be_released(self):
         client = TestClient(app)
         job = self.submit(client)

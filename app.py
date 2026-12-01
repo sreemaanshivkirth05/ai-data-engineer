@@ -1097,7 +1097,7 @@ async def cleaner_job_report(request: Request, job_id: str):
     from engineer_runtime.cleaner_jobs import report_path
     path = report_path(cleaner_job_owner(request), job_id)
     if not path:
-        return PlainTextResponse("Completed report not found.", status_code=404)
+        return PlainTextResponse("Report unavailable: it may be missing, expired, changed, or outside this session.", status_code=404)
     return FileResponse(path, filename="quarantine_index.csv", media_type="text/csv",
                         headers={"Cache-Control": "no-store"})
 

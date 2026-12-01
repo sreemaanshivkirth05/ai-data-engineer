@@ -1,18 +1,22 @@
 """Keep all legacy routes on one enterprise Studio navigation + visual system."""
 import os
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 os.environ["MODEL_PROVIDER"] = "deterministic"
 
 from app import app
 
+_real_isfile = os.path.isfile
+
 
 class UnifiedShellTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
-    def test_all_pages_share_exact_shell(self):
+    @patch("app.os.path.isfile", side_effect=lambda path: False if str(path) == "frontend/dist/index.html" else _real_isfile(path))
+    def test_all_pages_share_exact_shell(self, _isfile):
         routes = (
             "/", "/home", "/clean", "/engineer", "/analyst",
             "/architect", "/analysis-report", "/architecture-report",

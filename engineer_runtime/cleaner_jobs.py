@@ -121,10 +121,17 @@ def recent(owner):
 
 def report_path(owner, ident):
     with db() as conn:
-        row = conn.execute("SELECT report FROM jobs WHERE id=? AND owner=? AND state='succeeded' AND retired_at IS NULL", (ident, owner)).fetchone()
+        row = conn.execute("SELECT report,result FROM jobs WHERE id=? AND owner=? AND state='succeeded' AND retired_at IS NULL", (ident, owner)).fetchone()
         if row and row["report"]:
             path = Path(row["report"])
             if path.parent.resolve() == root() and path.is_file() and not path.is_symlink():
+                result = json.loads(row["result"] or "{}")
+                if result.get("kind") == "correction_preview":
+                    try:
+                        if digest_file(path) != result.get("report_sha256"):
+                            return None
+                    except OSError:
+                        return None
                 return str(path)
     return None
 
