@@ -97,6 +97,7 @@ export type StudioOverview = {
   dataset: DatasetInfo | null;
   missing_by_column: MissingColumn[];
   latest_cleaning_run: CleaningRunStatus | null;
+  studio_access?: {mode: 'authenticated' | 'local_session'; account: string | null; role: 'analyst' | 'approver' | null; can_review: boolean};
   latest_stream_scan?: {rows: number; columns: number; quarantine_rows: number; duplicate_key_rows: number; range_violations: number; changes_applied: false} | null;
   latest_analysis_available: boolean;
   latest_architecture_available: boolean;
