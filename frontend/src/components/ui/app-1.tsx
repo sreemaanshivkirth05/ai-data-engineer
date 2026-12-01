@@ -167,6 +167,7 @@ export function App1() {
                   <p className="mt-1">{overview.latest_cleaning_run.planner_status.requested_ai
                     ? overview.latest_cleaning_run.planner_status.mode === "ai" ? "Metadata-only AI request." : "Configured AI unavailable or invalid; deterministic fallback used."
                     : "No AI request made."}</p>
+                  {overview.latest_cleaning_run.planner_status.diagnostic && <p className="mt-1">{overview.latest_cleaning_run.planner_status.diagnostic.replaceAll("_", " ")} · {overview.latest_cleaning_run.planner_status.elapsed_ms} ms</p>}
                   {!!(overview.latest_cleaning_run.planner_status.omitted_steps + overview.latest_cleaning_run.planner_status.omitted_issues + overview.latest_cleaning_run.planner_status.omitted_checks) &&
                     <p className="mt-1">Plan limit: {overview.latest_cleaning_run.planner_status.omitted_steps} steps, {overview.latest_cleaning_run.planner_status.omitted_issues} issues and {overview.latest_cleaning_run.planner_status.omitted_checks} checks omitted.</p>}
                 </div>
