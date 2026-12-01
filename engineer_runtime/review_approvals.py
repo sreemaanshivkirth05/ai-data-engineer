@@ -20,6 +20,7 @@ from engineer_runtime.business_contracts import _decimal
 from engineer_runtime.date_contracts import DATE_FORMATS
 from engineer_runtime.output_safety import is_formula_risk
 from engineer_runtime.sensitive_data import has_sensitive_text
+from engineer_runtime.studio_access import approval_permitted, actor_label
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +44,7 @@ REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_dat
 
 
 def review_enabled():
-    # Until authentication/RBAC is integrated, never expose mutation approval
-    # in production. Local development keeps its session-bound review flow.
-    return os.getenv("ENVIRONMENT", "").lower() != "production"
+    return approval_permitted()
 
 
 def review_ttl_seconds():
@@ -300,6 +299,7 @@ def _db():
     connection = sqlite3.connect(os.path.join(storage_root(), "audit.sqlite3"), timeout=15)
     connection.execute("PRAGMA busy_timeout=15000")
     connection.execute("CREATE TABLE IF NOT EXISTS review_state (run_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS rollback_actors (run_id TEXT PRIMARY KEY, actor TEXT NOT NULL)")
     connection.execute("""CREATE TABLE IF NOT EXISTS rollback_events (
         run_id TEXT PRIMARY KEY, occurred_at TEXT NOT NULL, session_digest TEXT NOT NULL,
         before_hash TEXT NOT NULL, restored_hash TEXT NOT NULL, reverted_cells INTEGER NOT NULL,
@@ -365,6 +365,7 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
     token = secrets.token_urlsafe(32)
     record = {
         "run_id": run_id, "session_digest": _session_digest(session_id),
+        "owner_actor": actor_label(),
         "source_path": source_path, "source_hash": source_hash,
         "output_path": output_path, "output_hash": output_hash,
         "initial_output_path": output_path, "initial_output_hash": output_hash,
@@ -413,6 +414,8 @@ def _read_manifest(run_id, session_id, connection=None):
         raise ValueError("Review run retired by retention policy")
     if record.get("session_digest") != _session_digest(session_id):
         raise ValueError("Review belongs to a different browser session")
+    if record.get("owner_actor", "anonymous_session") != actor_label():
+        raise ValueError("Review belongs to a different account; rerun cleaning")
     if record.get("policy_version") != POLICY_VERSION:
         raise ValueError("Review policy version changed; rerun cleaning")
     return record
@@ -420,7 +423,7 @@ def _read_manifest(run_id, session_id, connection=None):
 
 def _require_active(record):
     if not review_enabled():
-        raise ValueError("Approvals disabled in production until authenticated permissions are configured")
+        raise ValueError("Approvals disabled without an authorized approver")
     if datetime.now(timezone.utc) > datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds()):
         raise ValueError("Review expired; rerun cleaning")
 
@@ -459,6 +462,7 @@ def review_page_data(run_id, session_id, token):
         "approved_cells": record["approved_cells"],
         "can_rollback": bool(record.get("initial_output_path") and record["approved_steps"] and not record.get("rolled_back")),
         "rolled_back": bool(record.get("rolled_back")),
+        "actor": actor_label(),
         "policy_version": POLICY_VERSION,
         "expires_at": (datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds())).isoformat(),
     }
@@ -598,7 +602,7 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
              change_log_path, policy_version)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            run_id, utcnow(), "anonymous_session", record["session_digest"],
+            run_id, utcnow(), actor_label(), record["session_digest"],
             fingerprint, record["source_hash"], record["output_hash"], new_hash,
             len(edits), log_path, POLICY_VERSION,
         ))
@@ -676,6 +680,7 @@ def rollback_review(run_id, session_id, token, current_dataset_path):
         connection.execute("INSERT INTO rollback_events VALUES (?, ?, ?, ?, ?, ?, ?)",
             (record["run_id"], utcnow(), record["session_digest"], record["output_hash"],
              record["initial_output_hash"], reverted_cells, reverted_steps))
+        connection.execute("INSERT INTO rollback_actors VALUES (?, ?)", (record["run_id"], actor_label()))
         record["output_path"] = original
         record["output_hash"] = record["initial_output_hash"]
         record["approved_steps"] = record["approved_cells"] = 0
@@ -708,7 +713,7 @@ def list_run_events(run_id, session_id):
                       policy_version FROM approval_events WHERE run_id = ?
                ORDER BY event_id ASC""", (_review_id(run_id),),
         ).fetchall()
-        rollback = connection.execute("SELECT occurred_at, reverted_cells FROM rollback_events WHERE run_id=?", (_review_id(run_id),)).fetchone()
+        rollback = connection.execute("SELECT r.occurred_at, r.reverted_cells, COALESCE(a.actor, 'anonymous_session') FROM rollback_events r LEFT JOIN rollback_actors a ON r.run_id=a.run_id WHERE r.run_id=?", (_review_id(run_id),)).fetchone()
     finally:
         connection.close()
     events = [
@@ -717,5 +722,5 @@ def list_run_events(run_id, session_id):
         for row in rows
     ]
     if rollback:
-        events.append({"at": rollback[0], "actor": "anonymous_session", "changed_cells": rollback[1], "fingerprint": "rollback", "policy_version": POLICY_VERSION})
+        events.append({"at": rollback[0], "actor": rollback[2], "changed_cells": rollback[1], "fingerprint": "rollback", "policy_version": POLICY_VERSION})
     return events
