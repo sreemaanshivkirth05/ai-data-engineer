@@ -50,6 +50,12 @@ def db():
             stage TEXT NOT NULL DEFAULT 'queued', rows INTEGER NOT NULL DEFAULT 0,
             result TEXT, report TEXT, error TEXT
         )""")
+        if "retired_at" not in {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}:
+            try:
+                conn.execute("ALTER TABLE jobs ADD COLUMN retired_at REAL")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error).lower():
+                    raise
         conn.commit()
         yield conn
         conn.commit()
@@ -65,6 +71,7 @@ def _public(row):
             "rows_processed": row["rows"], "attempt": row["attempt"],
             "created_at": row["created"], "updated_at": row["updated"],
             "cancel_requested": bool(row["cancel"]), "error": row["error"],
+            "artifacts_retired": row["retired_at"] is not None,
             "result": json.loads(row["result"]) if row["result"] else None}
 
 
@@ -86,6 +93,11 @@ def enqueue(owner, source, options):
     now = time.time()
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # Include retained outputs and orphan files in the admission budget.
+        quota = int(os.getenv("CLEANER_JOB_STORAGE_BYTES", str(2 * 1024**3)))
+        used = sum(p.stat().st_size for p in root().iterdir() if p.is_file() and not p.is_symlink())
+        if quota <= 0 or used > quota:
+            raise ValueError("Job storage admission limit reached; run offline retention")
         active = conn.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
         mine = conn.execute("SELECT COUNT(*) FROM jobs WHERE owner=? AND state IN ('queued','running')", (owner,)).fetchone()[0]
         if active >= 16 or mine >= 2:
@@ -109,7 +121,7 @@ def recent(owner):
 
 def report_path(owner, ident):
     with db() as conn:
-        row = conn.execute("SELECT report FROM jobs WHERE id=? AND owner=? AND state='succeeded'", (ident, owner)).fetchone()
+        row = conn.execute("SELECT report FROM jobs WHERE id=? AND owner=? AND state='succeeded' AND retired_at IS NULL", (ident, owner)).fetchone()
         if row and row["report"]:
             path = Path(row["report"])
             if path.parent.resolve() == root() and path.is_file() and not path.is_symlink():
@@ -128,7 +140,7 @@ def approve_correction(owner, ident, expected_hash):
         raise ValueError("Approver role required")
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded'", (ident, owner)).fetchone()
+        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded' AND retired_at IS NULL", (ident, owner)).fetchone()
         if not row:
             raise ValueError("Completed preview unavailable")
         result = json.loads(row["result"] or "{}")
@@ -148,7 +160,7 @@ def approve_correction(owner, ident, expected_hash):
 
 def correction_path(owner, ident):
     with db() as conn:
-        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded'", (ident, owner)).fetchone()
+        row = conn.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND state='succeeded' AND retired_at IS NULL", (ident, owner)).fetchone()
         if row and row["report"]:
             result = json.loads(row["result"] or "{}")
             if result.get("kind") == "correction_preview" and result.get("approved"):
@@ -231,6 +243,8 @@ def run_once():
     try:
         checkpoint(job, "scanning", 0)
         options = json.loads(job["options"])
+        if not _private_file(job["source"]):
+            raise ValueError("Staged source unavailable")
         kind = options.pop("kind", "validation")
         progress = lambda stage, rows: checkpoint(job, stage, rows)
         if kind == "correction_preview":
