@@ -970,6 +970,75 @@ async def streaming_cleaner_scan(
         await dataset.close()
 
 
+def cleaner_job_owner(request):
+    from engineer_runtime.cleaner_jobs import owner_id
+    return owner_id(ensure_session_id(request), request.session.get("account_owner", ""))
+
+
+@app.get("/clean/jobs")
+async def cleaner_jobs_page(request: Request):
+    from engineer_runtime.cleaner_jobs import recent
+    return templates.TemplateResponse(request, "cleaner_jobs.html", {
+        "request": request, "jobs": recent(cleaner_job_owner(request)),
+        "shared_dataset": get_current_shared_dataset(request),
+    }, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/clean/jobs")
+async def enqueue_cleaner_scan(
+    request: Request, dataset: UploadFile = File(...),
+    separator: str = Form(","), text_encoding: str = Form("utf-8-sig"),
+    business_keys: str = Form(""), range_column: str = Form(""),
+    range_min: str = Form(""), range_max: str = Form(""),
+):
+    from engineer_runtime.cleaner_jobs import enqueue, root
+    from engineer_runtime.streaming_validation import streaming_limits
+    path = None
+    try:
+        if os.path.splitext(dataset.filename or "")[1].lower() not in {".csv", ".tsv"}:
+            raise ValueError("Queued validation supports CSV and TSV only")
+        path = save_upload_file(dataset, folder=str(root()), byte_limit=streaming_limits()["file_bytes"])
+        ident = enqueue(cleaner_job_owner(request), path, {
+            "separator": "\t" if separator == "tab" else separator,
+            "encoding": text_encoding, "keys_json": business_keys,
+            "range_column": range_column, "minimum": range_min, "maximum": range_max,
+        })
+    except Exception as error:
+        if path and os.path.isfile(path):
+            os.remove(path)
+        logger.warning("Cleaner job submission rejected: %s", type(error).__name__)
+        return PlainTextResponse("Job submission rejected; check file type, size and queue capacity.", status_code=422)
+    finally:
+        await dataset.close()
+    return RedirectResponse("/clean/jobs", status_code=303)
+
+
+@app.get("/api/clean/jobs")
+async def cleaner_jobs_status(request: Request):
+    from engineer_runtime.cleaner_jobs import recent
+    return JSONResponse({"jobs": recent(cleaner_job_owner(request))}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/clean/jobs/{job_id}/cancel")
+async def cleaner_job_cancel(request: Request, job_id: str, confirm: str = Form("")):
+    from engineer_runtime.cleaner_jobs import cancel
+    if confirm != "yes":
+        return PlainTextResponse("Cancellation requires confirmation.", status_code=409)
+    if cancel(cleaner_job_owner(request), job_id) is None:
+        return PlainTextResponse("Job not found.", status_code=404)
+    return RedirectResponse("/clean/jobs", status_code=303)
+
+
+@app.get("/clean/jobs/{job_id}/report")
+async def cleaner_job_report(request: Request, job_id: str):
+    from engineer_runtime.cleaner_jobs import report_path
+    path = report_path(cleaner_job_owner(request), job_id)
+    if not path:
+        return PlainTextResponse("Completed report not found.", status_code=404)
+    return FileResponse(path, filename="quarantine_index.csv", media_type="text/csv",
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/clean/large/report")
 async def download_stream_report(request: Request):
     state = load_session_state(request)
@@ -1338,7 +1407,10 @@ async def studio_overview(request: Request):
                 diagnostics = diagnostics[:100]
         except Exception:
             message = "Dataset profiling is unavailable for this file."
+    from engineer_runtime.cleaner_jobs import recent
+    jobs = recent(cleaner_job_owner(request))
     payload = {
+        "latest_cleaner_job": jobs[0] if jobs else None,
         "dataset": dataset,
         "missing_by_column": diagnostics,
         "latest_analysis_available": bool(state.get("latest_analysis_report")),
