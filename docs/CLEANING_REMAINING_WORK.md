@@ -1,3 +1,54 @@
+# Release hardening: job retention, provider diagnostics and streaming benchmark
+
+## Implemented
+
+- Jobs have a storage admission budget (CLEANER_JOB_STORAGE_BYTES, default
+  2 GiB). Admission includes staged and retained files. This is not a
+  hard aggregate disk quota during execution. Existing job databases
+  migrate to include retirement state.
+- Offline job retirement and recognized orphan cleanup default to dry run.
+  Jobs older than 30 days (configurable, minimum 7) can be retired, their
+  old private artifacts removed, and downloads/approval disabled while
+  job and approval metadata remains. Queued/running artifacts and
+  unrelated files are protected. Stop the web server and all workers
+  before using this utility. Interrupted retirement can be rerun.
+- Planner diagnostics now report bounded, non-secret failure categories
+  and elapsed milliseconds in both Cleaner and React. The live smoke
+  command can exercise up to three synthetic metadata scenarios and
+  stops on the first fallback. Ollama and Hugging Face are covered by
+  mocked success and failure tests; no real provider connection is
+  established by those tests.
+- A labeled streaming benchmark exercises exact duplicates, conflicting
+  key groups, incomplete keys, explicit empty-field fills, UTF-8/BOM,
+  multilingual and multiline text, precise decimal spelling, signed
+  zero, leading zeros and formula-like strings. It independently
+  compares expected row-level actions with the change log and checks
+  each output field. It reports elapsed time, throughput and output
+  sizes; it does not measure peak memory or prove real-world accuracy.
+
+## Commands
+
+```text
+python -m engineer_runtime.job_retention --days 30
+python -m engineer_runtime.cleaner_provider_smoke --live --cases 3
+python -m engineer_runtime.streaming_benchmark --groups 5000
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+Use retention --apply only after inspecting its dry run and stopping
+all application processes. No actual project data was deleted.
+
+## Remaining release gates
+
+Live provider verification requires configured credentials or local model
+access. Independent real-world datasets, peak-memory and sustained load
+measurements, deployment-level resource isolation and security review,
+and final manual/browser verification remain open. The streaming engine
+still implements only explicitly supported text rules, with cooperative
+cancellation, local storage and no distributed execution.
+
+---
+
 # Release gate: background large-file correction previews
 
 The separate worker now also executes disk-backed CSV/TSV correction
