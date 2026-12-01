@@ -19,6 +19,8 @@
   </header>
 
   <section class="cleaner-panel"><h2>Larger CSV / TSV files</h2><p>Use disk-backed validation for large files and a complete quarantine index. No source values or active dataset are changed.</p><a class="cleaner-secondary" href="/clean/large">Open large dataset validation</a></section>
+  {% set access = studio_access() %}
+  <p class="cleaner-muted" role="status">{% if access.mode == "authenticated" %}Signed in as {{ access.account }} · {{ access.role }}. {% else %}Local anonymous session. {% endif %}{{ "Review and rollback permitted." if access.can_review else "Review and rollback unavailable for this role." }}</p>
   <section class="cleaner-panel" aria-labelledby="upload-heading">
     <div class="cleaner-panel-heading">
       <div><div class="cleaner-step">01 · Input</div><h2 id="upload-heading">Upload a dataset</h2></div>
@@ -108,8 +110,8 @@
           <p class="cleaner-muted">Enter at least one bound if you choose a column. Values outside your declared bounds are reported, never clipped or deleted.</p>
         </div>
       </details>
-      <label><input type="checkbox" name="enable_reviewed_corrections" value="true" {% if config.get("enable_reviewed_corrections", false) %}checked{% endif %}> Offer reviewed category, date, fixed-decimal and placeholder corrections where eligible</label>
-      <p class="cleaner-muted">Source checks stay read-only during this run. If enabled, review exact category mappings, valid dates converted to ISO, exact fixed-point decimals, or declared placeholders replaced with null. Decimal and placeholder corrections publish Parquet; invalid dates are unchanged and values are never guessed. Review is disabled in production until authenticated permissions exist.</p>
+      <label><input type="checkbox" name="enable_reviewed_corrections" value="true" {% if not access.can_review %}disabled{% endif %} {% if config.get("enable_reviewed_corrections", false) %}checked{% endif %}> Offer reviewed category, date, fixed-decimal and placeholder corrections where eligible</label>
+      <p class="cleaner-muted">Source checks stay read-only during this run. If enabled, review exact category mappings, valid dates converted to ISO, exact fixed-point decimals, or declared placeholders replaced with null. Decimal and placeholder corrections publish Parquet; invalid dates are unchanged and values are never guessed. Authenticated deployments require the approver role; analysts can validate only.</p>
       <div class="cleaner-form-actions">
         <button class="cleaner-primary" type="submit">Analyze &amp; validate file</button>
         <span class="cleaner-muted">Automatic operations are deliberately limited to verified safe conversions.</span>
