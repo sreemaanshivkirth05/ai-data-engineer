@@ -1,3 +1,46 @@
+# Release gate: persistent Cleaner validation jobs
+
+Large CSV/TSV validation now supports a separately launched worker and a
+SQLite-backed queue. The synchronous scan remains available. The standard
+Cleaner and reviewed corrections still execute synchronously.
+
+## Local operation
+
+Start the existing web application and, in a second terminal from the same
+repository and virtual environment, start:
+
+```powershell
+python -m engineer_runtime.cleaner_jobs
+```
+
+The worker polls for queued scans. Use `--once` for a single claim attempt.
+Configure a stable SESSION_SECRET_KEY before starting the web process to
+preserve signed browser sessions across web restarts. Both processes need
+the same PRIVATE_CLEANER_JOB_DIR (default private/cleaner_jobs), filesystem
+and upload limits. Keep job storage private. The UI is at /clean/large and
+/clean/jobs; Studio displays the latest job's status and processed rows.
+
+Jobs are isolated by session/account, use a transactionally claimed lease,
+and have attempt-specific report paths. The execution deadline defaults to
+600 seconds (CLEANER_JOB_TIMEOUT_SECONDS, clamped to 30–3600). Expired leases
+are recovered on worker polling, up to three attempts. A stale worker
+cannot publish a newer attempt's result. Pending jobs can be cancelled
+immediately; running cancellation and deadlines are cooperative checkpoints,
+not hard process termination. The stage/row count is actual progress,
+not an estimated percent. Reports never replace the active dataset.
+
+The queue caps concurrent active jobs at 16 globally and two per owner.
+Only one running job is normally claimed globally; a stale process may
+still execute after lease expiry until it reaches a checkpoint. This is
+a local SQLite queue, not a distributed scheduler. Worker supervision,
+hard execution isolation, capacity testing and retention for job inputs,
+reports and orphaned attempt files remain necessary for deployment. No
+production worker was started during development.
+
+Regression coverage: tests/test_cleaner_jobs.py.
+
+---
+
 # Release gate: Studio authentication and role-bound Cleaner approvals
 
 ## Implemented
