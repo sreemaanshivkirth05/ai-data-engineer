@@ -213,7 +213,7 @@ export function App1() {
                   Business quality not rated.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
-                  {(overview.latest_cleaning_run.can_approve || overview.latest_cleaning_run.can_rollback) && (
+                  {(overview.studio_access?.can_review ?? true) && (overview.latest_cleaning_run.can_approve || overview.latest_cleaning_run.can_rollback) && (
                     <a href={workspaceHref("/clean/review")} className="inline-flex items-center gap-1.5 rounded-md border border-[#365b91] bg-[#243e61] px-3 py-2 text-xs font-semibold text-[#d9e9ff] hover:bg-[#304e74]">
                       {overview.latest_cleaning_run.can_rollback ? "Review history / restore" : `Review ${overview.latest_cleaning_run.reviewable_steps ?? 0} eligible rule(s)`}
                       <ArrowRight size={13} aria-hidden="true"/>
@@ -228,6 +228,7 @@ export function App1() {
           </Card>
         )}
 
+        {overview.studio_access && <p className="text-xs text-[#b2bfd0]">{overview.studio_access.mode === "authenticated" ? `Signed in as ${overview.studio_access.account} · ${overview.studio_access.role}` : "Local anonymous session"} · {overview.studio_access.can_review ? "Review and rollback permitted" : "Review and rollback unavailable"}</p>}
         <Card><CardHeader><CardTitle className="text-base">Large dataset validation</CardTitle><CardDescription>Disk-backed CSV and TSV checks; no dataset changes.</CardDescription></CardHeader><CardContent className="space-y-2">
           {overview.latest_stream_scan && <p className="text-xs text-[#b2bfd0]">{overview.latest_stream_scan.rows} rows scanned · {overview.latest_stream_scan.quarantine_rows} flagged rows. <a className="underline" href={workspaceHref("/clean/large/report")}>Download quarantine index</a></p>}
           <a className="text-xs font-semibold text-[#91befa]" href={workspaceHref("/clean/large")}>Open large dataset validation</a>
