@@ -13,7 +13,7 @@ This is an upgrade of an existing FastAPI / Jinja application. The interface pro
 | Data Architecture | Request data architecture recommendations and view architecture reports |
 | Shared dataset | Pass the active file between workspaces within the current browser session |
 
-The Data Quality Studio assesses likely identifiers, ambiguous dates, booleans, email formats, blank text, numeric values and missing fields. It preserves original data when an operation requires review. **The review screen is informational: manual approval execution is not yet available.**
+The Data Quality Studio assesses likely identifiers, ambiguous dates, booleans, email formats, blank text, numeric values and missing fields. It preserves original data when an operation requires review. Eligible reviewed corrections require an explicit approval; approval and rollback are recorded in the audit history. The large-file correction preview has a separate approval before its Parquet output can be downloaded.
 
 ## One application shell across all workspaces
 
@@ -44,7 +44,7 @@ Start the FastAPI backend at port 8000 using the instructions below, then run:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -54,7 +54,7 @@ Open **http://localhost:5173/studio/**. Vite proxies `/api` to FastAPI. Links to
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run build
 cd ..
 uvicorn app:app --reload
@@ -104,7 +104,7 @@ Protected-field rules now distinguish identity-bearing names from general busine
 
 Regression suite: `tests/test_cleaner_semantics_and_results.py`. Run `python -m unittest discover -s tests -p 'test_*.py'`.
 
-**Still intentionally deferred:** executable user-approved transformations and dataset-bound approval identity, broader decimal representation support (`19.99` is not automatically cast), source-system business contracts, and large-scale engine changes. Phase 2A/2B does not claim 100% data accuracy.
+**Still intentionally deferred:** automatic changes without a supported rule or explicit approval, broader decimal representation support (`19.99` is not automatically cast), source-system business contracts, and distributed execution. Phase 2A/2B does not claim 100% data accuracy. Later phases added reviewed corrections, role-bound approvals, rollback, and a narrow disk-backed large-file correction preview; see `docs/CLEANING_REMAINING_WORK.md` for their current scope.
 
 ## Phase 1 — fail-closed cleaning safety
 
@@ -129,7 +129,7 @@ python -m unittest tests.test_phase1_cleaning_safety
 
 Or run the complete backend suite using the validation command below.
 
-**Deliberately not yet implemented:** Excel sheet selection, JSON table selection, executable human approvals, business-aware column contracts, exhaustive semantics for missing values, safe duplicate deletion, and an accuracy benchmark. Data values in the output should be checked against source-system documentation before using them for decisions.
+**Deliberately not yet implemented in this initial safety phase:** Excel sheet selection, JSON table selection, business-aware column contracts, and exhaustive semantics for missing values. Later phases added explicitly approved correction rules and synthetic benchmarks. Their scope and remaining release gates are documented in `docs/CLEANING_REMAINING_WORK.md`. Data values in the output should be checked against source-system documentation before using them for decisions.
 
 ## Supported data input
 
@@ -154,4 +154,4 @@ GitHub Actions runs these checks for the upgrade branch and pull requests. The i
 
 ## Current limitations
 
-This is a portfolio-oriented work in progress, **not yet production-ready or multi-tenant secure**. The cleaning approval workflow does not yet execute human-approved changes; some upstream analysis/architecture agents still depend on older model-client implementations. Comprehensive browser visual testing, performance profiling, dependency pinning, and cleanup of previously tracked generated files remain outstanding. Avoid deploying it with private datasets until a fuller security audit is complete.
+This is a portfolio-oriented work in progress, **not yet production-ready or multi-tenant secure**. Reviewed corrections and role-bound approvals are available, but deployment-level isolation, live provider verification, independent real-world benchmarks, browser verification and a broader security review remain open. Some upstream analysis/architecture agents still depend on older model-client implementations. Dependency pinning and cleanup of previously tracked generated files remain outstanding. Avoid deploying it with private datasets until a fuller security audit is complete.
