@@ -1,0 +1,86 @@
+"""Authenticated Studio accounts and role-bound Cleaner reviews."""
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ["MODEL_PROVIDER"] = "deterministic"
+from fastapi.testclient import TestClient
+from app import app
+
+
+class StudioAccessTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        config = {name: {"token_sha256": hashlib.sha256(token.encode()).hexdigest(), "role": role}
+                  for name, token, role in (("reviewer", "test-reviewer-token", "approver"),
+                                            ("analyst", "test-analyst-token", "analyst"))}
+        env = patch.dict(os.environ, {"CLEANER_AUTH_ACCOUNTS": json.dumps(config),
+                                      "PRIVATE_CLEANING_REVIEW_DIR": root.name,
+                                      "ENVIRONMENT": "development"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.client = TestClient(app)
+        self.approver = ("reviewer", "test-reviewer-token")
+        self.analyst = ("analyst", "test-analyst-token")
+
+    def upload(self, auth):
+        return self.client.post("/clean", auth=auth, files={
+            "dataset": ("role.csv", b"id,region\n001, North \n002,South\n", "text/csv")
+        })
+
+    def test_anonymous_and_wrong_credentials_rejected(self):
+        self.assertEqual(self.client.get("/clean").status_code, 401)
+        self.assertEqual(self.client.get("/api/studio/overview", auth=("reviewer", "wrong")).status_code, 401)
+        self.assertEqual(self.client.get("/clean", auth=self.approver).status_code, 200)
+
+    def test_analyst_can_validate_but_cannot_approve(self):
+        response = self.upload(self.analyst)
+        self.assertEqual(response.status_code, 200, response.text[-1000:])
+        state = self.client.get("/api/studio/overview", auth=self.analyst).json()
+        self.assertFalse(state["studio_access"]["can_review"])
+        self.assertFalse(state["latest_cleaning_run"]["can_approve"])
+        self.assertEqual(self.client.get("/clean/review", auth=self.analyst).status_code, 403)
+        self.assertEqual(self.client.post("/clean/review/apply", auth=self.analyst,
+            data={"run_id":"fake", "rule_fingerprint":"fake", "review_token":"fake", "confirm":"yes"}).status_code, 403)
+
+    def test_approver_identity_audited_and_account_switch_isolated(self):
+        reply = self.upload(self.approver)
+        self.assertEqual(reply.status_code, 200, reply.text[-1000:])
+        page = self.client.get("/clean/review", auth=self.approver)
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertIn("authenticated_account:reviewer", page.text)
+        fields = {name: re.search(r'name="' + name + r'" value="([^"]+)"', page.text).group(1)
+                  for name in ("run_id", "rule_fingerprint", "review_token")}
+        result = self.client.post("/clean/review/apply", auth=self.approver,
+                                  data={**fields, "confirm":"yes"}, follow_redirects=False)
+        self.assertEqual(result.status_code, 303, result.text)
+        with sqlite3.connect(self.root / "audit.sqlite3") as connection:
+            self.assertEqual(connection.execute("SELECT actor_kind FROM approval_events").fetchone()[0],
+                             "authenticated_account:reviewer")
+        # Same browser cookie, different account: no shared data or review.
+        state = self.client.get("/api/studio/overview", auth=self.analyst).json()
+        self.assertIsNone(state["dataset"])
+        self.assertIsNone(state["latest_cleaning_run"])
+        self.assertEqual(self.client.get("/download-cleaned-dataset", auth=self.analyst).status_code, 404)
+
+    def test_cross_origin_mutations_rejected(self):
+        result = self.client.post("/clean", auth=self.approver,
+            headers={"Origin":"https://untrusted.example"},
+            files={"dataset": ("x.csv", b"region\nNorth\n", "text/csv")})
+        self.assertEqual(result.status_code, 403)
+
+    def test_unconfigured_production_denied(self):
+        with patch.dict(os.environ, {"ENVIRONMENT":"production", "CLEANER_AUTH_ACCOUNTS":""}):
+            self.assertEqual(self.client.get("/api/studio/overview").status_code, 503)
+
+
+if __name__ == "__main__":
+    unittest.main()
