@@ -1,0 +1,38 @@
+{% extends "layout.html" %}
+{% block title %}Cleaner jobs · Data Cleaner{% endblock %}
+{% block nav_engineer %}active{% endblock %}
+{% block topbar_title %}Data Cleaner{% endblock %}
+{% block topbar_subtitle %}Persistent validation jobs{% endblock %}
+{% block head_scripts %}<link rel="stylesheet" href="/static/cleaner-simple.css" />{% endblock %}
+{% block content %}
+<div class="cleaner-simple">
+  <header class="cleaner-page-header"><h1>Cleaner jobs</h1><p>Queued CSV / TSV validation runs continue in the separately launched worker. These jobs never replace the active dataset.</p></header>
+  <div class="cleaner-actions"><a class="cleaner-secondary" href="/clean/large">New large-file scan</a><a class="cleaner-secondary" href="/clean/jobs">Refresh status</a></div>
+  <p class="cleaner-muted">If a job stays queued, start the worker using <code>python -m engineer_runtime.cleaner_jobs</code>. A stable session signing secret is required to reopen your jobs after restarting the web server.</p>
+  {% for job in jobs %}
+  <section class="cleaner-panel" role="status">
+    <div class="cleaner-panel-heading"><h2>Scan {{ job.id[:8] }}</h2><span class="cleaner-state">{{ job.state | replace("_", " ") }}</span></div>
+    <p>{{ job.stage | replace("_", " ") }} · {{ job.rows_processed }} rows processed · Attempt {{ job.attempt }}</p>
+    {% if job.cancel_requested and job.state == "running" %}<p>Cancellation requested. Waiting for a safe checkpoint.</p>{% endif %}
+    {% if job.error %}<p>{{ job.error }}</p>{% endif %}
+    {% if job.result %}
+      <p>{{ job.result.rows }} scanned · {{ job.result.quarantine_rows }} flagged. No data changed.</p>
+      <a class="cleaner-secondary" href="/clean/jobs/{{ job.id }}/report">Download quarantine index</a>
+    {% endif %}
+    {% if job.state in ["queued", "running"] and not job.cancel_requested %}
+    <form action="/clean/jobs/{{ job.id }}/cancel" method="post" class="cleaner-review-form">
+      <label><input type="checkbox" name="confirm" value="yes" required> Cancel this scan</label><button type="submit" class="cleaner-secondary">Confirm cancellation</button>
+    </form>
+    {% endif %}
+  </section>
+  {% else %}<section class="cleaner-panel"><p>No queued scans in this session yet.</p></section>{% endfor %}
+  {% if jobs | selectattr("state", "in", ["queued", "running"]) | list %}
+  <script>
+    // Refresh only while work is active; don't interrupt a cancellation confirmation.
+    setInterval(() => {
+      if (!document.querySelector('input[name="confirm"]:checked') && !document.hidden) window.location.reload();
+    }, 4000);
+  </script>
+  {% endif %}
+</div>
+{% endblock %}
