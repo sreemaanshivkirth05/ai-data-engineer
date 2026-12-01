@@ -231,7 +231,8 @@ export function App1() {
         {overview.studio_access && <p className="text-xs text-[#b2bfd0]">{overview.studio_access.mode === "authenticated" ? `Signed in as ${overview.studio_access.account} · ${overview.studio_access.role}` : "Local anonymous session"} · {overview.studio_access.can_review ? "Review and rollback permitted" : "Review and rollback unavailable"}</p>}
         <Card><CardHeader><CardTitle className="text-base">Large dataset validation</CardTitle><CardDescription>Disk-backed CSV and TSV checks; no dataset changes.</CardDescription></CardHeader><CardContent className="space-y-2">
           {overview.latest_stream_scan && <p className="text-xs text-[#b2bfd0]">{overview.latest_stream_scan.rows} rows scanned · {overview.latest_stream_scan.quarantine_rows} flagged rows. <a className="underline" href={workspaceHref("/clean/large/report")}>Download quarantine index</a></p>}
-          <a className="text-xs font-semibold text-[#91befa]" href={workspaceHref("/clean/large")}>Open large dataset validation</a>
+          {overview.latest_cleaner_job && <p className="text-xs text-[#b2bfd0]">Latest queued scan: {overview.latest_cleaner_job.state} · {overview.latest_cleaner_job.rows_processed} rows processed</p>}
+          <div className="flex flex-wrap gap-3"><a className="text-xs font-semibold text-[#91befa]" href={workspaceHref("/clean/large")}>Open large dataset validation</a><a className="text-xs font-semibold text-[#91befa]" href={workspaceHref("/clean/jobs")}>View job progress</a></div>
         </CardContent></Card>
 
         <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
