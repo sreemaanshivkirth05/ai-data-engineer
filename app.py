@@ -978,8 +978,12 @@ def cleaner_job_owner(request):
 @app.get("/clean/jobs")
 async def cleaner_jobs_page(request: Request):
     from engineer_runtime.cleaner_jobs import recent
+    owner = cleaner_job_owner(request)
+    if not request.session.get("job_review_token"):
+        request.session["job_review_token"] = secrets.token_urlsafe(32)
     return templates.TemplateResponse(request, "cleaner_jobs.html", {
-        "request": request, "jobs": recent(cleaner_job_owner(request)),
+        "request": request, "jobs": recent(owner),
+        "review_token": request.session["job_review_token"],
         "shared_dataset": get_current_shared_dataset(request),
     }, headers={"Cache-Control": "no-store"})
 
@@ -1011,6 +1015,65 @@ async def enqueue_cleaner_scan(
     finally:
         await dataset.close()
     return RedirectResponse("/clean/jobs", status_code=303)
+
+
+@app.post("/clean/jobs/correction")
+async def enqueue_cleaner_correction(
+    request: Request, dataset: UploadFile = File(...),
+    separator: str = Form(","), text_encoding: str = Form("utf-8-sig"),
+    business_keys: str = Form(""), remove_duplicates: bool = Form(False),
+    fill_column: str = Form(""), fill_value: str = Form(""),
+    confirm: str = Form(""),
+):
+    from engineer_runtime.cleaner_jobs import enqueue, root
+    from engineer_runtime.streaming_validation import streaming_limits
+    if not approval_permitted() or confirm != "yes":
+        await dataset.close()
+        return PlainTextResponse("Approver permission and explicit rule confirmation required.", status_code=403)
+    path = None
+    try:
+        if os.path.splitext(dataset.filename or "")[1].lower() not in {".csv", ".tsv"}:
+            raise ValueError("Only CSV and TSV supported")
+        path = save_upload_file(dataset, folder=str(root()), byte_limit=streaming_limits()["file_bytes"])
+        enqueue(cleaner_job_owner(request), path, {
+            "kind": "correction_preview", "separator": "\t" if separator == "tab" else separator,
+            "encoding": text_encoding, "keys_json": business_keys,
+            "remove_duplicates": remove_duplicates, "fill_column": fill_column, "fill_value": fill_value,
+        })
+    except Exception as error:
+        if path and os.path.isfile(path):
+            os.remove(path)
+        logger.warning("Cleaner correction submission rejected: %s", type(error).__name__)
+        return PlainTextResponse("Correction preview submission rejected.", status_code=422)
+    finally:
+        await dataset.close()
+    return RedirectResponse("/clean/jobs", status_code=303)
+
+
+@app.post("/clean/jobs/{job_id}/approve")
+async def approve_cleaner_job(request: Request, job_id: str, output_hash: str = Form(""),
+                              review_token: str = Form(""), confirm: str = Form("")):
+    from engineer_runtime.cleaner_jobs import approve_correction
+    expected = request.session.get("job_review_token", "")
+    if not approval_permitted():
+        return PlainTextResponse("Approver role required.", status_code=403)
+    if confirm != "yes" or not expected or not secrets.compare_digest(expected, review_token):
+        return PlainTextResponse("Explicit review confirmation required.", status_code=409)
+    try:
+        approve_correction(cleaner_job_owner(request), job_id, output_hash)
+    except (ValueError, OSError, KeyError):
+        return PlainTextResponse("Approval rejected: missing, stale or changed preview.", status_code=409)
+    return RedirectResponse("/clean/jobs", status_code=303)
+
+
+@app.get("/clean/jobs/{job_id}/output")
+async def download_cleaner_job_output(request: Request, job_id: str):
+    from engineer_runtime.cleaner_jobs import correction_path
+    path = correction_path(cleaner_job_owner(request), job_id)
+    if not path:
+        return PlainTextResponse("Approved output not found.", status_code=404)
+    return FileResponse(path, filename="reviewed_dataset.parquet", media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/clean/jobs")
