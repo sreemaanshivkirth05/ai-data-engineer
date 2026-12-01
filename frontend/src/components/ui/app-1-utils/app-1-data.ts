@@ -97,7 +97,7 @@ export type StudioOverview = {
   dataset: DatasetInfo | null;
   missing_by_column: MissingColumn[];
   latest_cleaning_run: CleaningRunStatus | null;
-  latest_cleaner_job?: {id: string; kind?: string; result?: {approved?: boolean; duplicate_rows_removed?: number; filled_cells?: number} | null; state: string; stage: string; rows_processed: number; attempt: number; cancel_requested: boolean; error: string | null} | null;
+  latest_cleaner_job?: {id: string; artifacts_retired?: boolean; kind?: string; result?: {approved?: boolean; duplicate_rows_removed?: number; filled_cells?: number} | null; state: string; stage: string; rows_processed: number; attempt: number; cancel_requested: boolean; error: string | null} | null;
   studio_access?: {mode: 'authenticated' | 'local_session'; account: string | null; role: 'analyst' | 'approver' | null; can_review: boolean};
   latest_stream_scan?: {rows: number; columns: number; quarantine_rows: number; duplicate_key_rows: number; range_violations: number; changes_applied: false} | null;
   latest_analysis_available: boolean;
