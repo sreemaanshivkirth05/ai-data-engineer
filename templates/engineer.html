@@ -155,6 +155,7 @@
         <div class="cleaner-note" role="status">
           <strong>Planner: {{ "AI recommendations" if planner.mode == "ai" else "Deterministic rules" }}</strong>
           {% if planner.requested_ai and planner.mode != "ai" %} · Configured AI unavailable or invalid; deterministic fallback used.{% endif %}
+          {% if planner.diagnostic %}<p class="cleaner-muted">{{ planner.diagnostic | replace('_', ' ') }} · {{ planner.elapsed_ms }} ms</p>{% endif %}
           {% if planner.mode == "ai" %} · {{ planner.provider }} · Metadata only.{% elif not planner.requested_ai %} · No AI request made.{% endif %}
           {% if planner.omitted_steps or planner.omitted_issues or planner.omitted_checks %}
             <p>Plan limit reached: {{ planner.omitted_steps }} steps, {{ planner.omitted_issues }} issues and {{ planner.omitted_checks }} checks omitted. Review further columns in another run.</p>
