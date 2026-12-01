@@ -1,3 +1,26 @@
+# Cleaner-only verification — queued source integrity
+
+Scope: Data Cleaner only. Data Analysis development and integration are deferred.
+
+Validation jobs now record the staged source hash at submission and verify it
+before scanning and before report publication. Changed sources fail the job;
+unpublished reports are removed. The existing job error display explains that
+the original file must be uploaded as a new scan. Older queued validation jobs
+without a recorded source hash fail closed and must be resubmitted. These checks
+do not provide filesystem locking against concurrent hostile writers.
+
+Local verification: 157 backend tests and the React production build passed.
+New tests cover modifications while queued and during scanning, report denial,
+failed-job messaging and removal of the unpublished report. Both existing
+synthetic benchmarks passed; the JavaScript bundle-size warning remains.
+
+Remaining Cleaner work areas: broader security checks; real-world accuracy and
+stress measurements; Cleaner-only end-to-end verification (upload, validation,
+review, approval, rollback, audit and download); manual browser walkthrough;
+and live model-provider verification. No Data Analysis changes in this batch.
+
+---
+
 # Security verification update — background report integrity and access boundaries
 
 Background validation reports now store a SHA-256 digest when the worker

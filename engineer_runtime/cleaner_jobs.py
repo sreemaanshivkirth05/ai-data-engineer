@@ -26,6 +26,10 @@ class LeaseLost(Exception):
     pass
 
 
+class SourceChanged(Exception):
+    pass
+
+
 def root():
     p = Path(os.getenv("PRIVATE_CLEANER_JOB_DIR", "private/cleaner_jobs")).resolve()
     p.mkdir(parents=True, exist_ok=True)
@@ -84,9 +88,9 @@ def enqueue(owner, source, options):
     if options.get("kind") == "correction_preview":
         if not approval_permitted():
             raise ValueError("Approver role required")
-        options["source_hash"] = digest_file(path)
     elif "kind" in options:
         raise ValueError("Unknown job kind")
+    options["source_hash"] = digest_file(path)
     if len(json.dumps(options)) > 16000:
         raise ValueError("Job configuration too large")
     ident = uuid.uuid4().hex
@@ -256,10 +260,18 @@ def run_once():
         if kind == "correction_preview":
             result = preview_corrections(job["source"], report, output, progress=progress, **options)
         else:
+            source_hash = options.pop("source_hash", None)
+            if not source_hash or digest_file(job["source"]) != source_hash:
+                raise SourceChanged()
             result = scan_delimited(job["source"], report, progress=progress, **options)
+            if not _private_file(job["source"]) or digest_file(job["source"]) != source_hash:
+                raise SourceChanged()
+            result["source_sha256"] = source_hash
             result["report_sha256"] = digest_file(report)
         checkpoint(job, "publishing", result["rows"])
         success = finish(job, "succeeded", result=result, report=str(report))
+    except SourceChanged:
+        finish(job, "failed", error="Source verification failed. Upload the original file as a new scan.")
     except Cancelled:
         finish(job, "cancelled")
     except LeaseLost:

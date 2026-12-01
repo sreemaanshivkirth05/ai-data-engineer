@@ -70,6 +70,34 @@ class CleanerJobTests(unittest.TestCase):
             conn.execute("UPDATE jobs SET result=? WHERE id=?", (json.dumps(result), ident))
         self.assertEqual(client.get(url).status_code, 404)
 
+    def test_changed_queued_source_is_rejected(self):
+        client = TestClient(app)
+        ident = self.submit(client)
+        with jobs.db() as conn:
+            source = Path(conn.execute("SELECT source FROM jobs WHERE id=?", (ident,)).fetchone()[0])
+        source.write_bytes(b"id,amount\n999,1\n")
+        jobs.run_once()
+        job = client.get("/api/clean/jobs").json()["jobs"][0]
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("Source verification failed", client.get("/clean/jobs").text)
+        self.assertEqual(client.get(f"/clean/jobs/{ident}/report").status_code, 404)
+
+    def test_source_changed_during_scan_is_not_published(self):
+        client = TestClient(app)
+        ident = self.submit(client)
+        original_scan = jobs.scan_delimited
+        def changed_scan(source, report, **options):
+            result = original_scan(source, report, **options)
+            Path(source).write_bytes(b"id,amount\n999,1\n")
+            return result
+        with patch.object(jobs, "scan_delimited", side_effect=changed_scan):
+            jobs.run_once()
+        job = client.get("/api/clean/jobs").json()["jobs"][0]
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("Source verification failed", client.get("/clean/jobs").text)
+        self.assertEqual(client.get(f"/clean/jobs/{ident}/report").status_code, 404)
+        self.assertEqual(list(jobs.root().glob(ident + "_*.csv")), [])
+
     def test_cancel_queued_and_running(self):
         client = TestClient(app)
         ident = self.submit(client)
