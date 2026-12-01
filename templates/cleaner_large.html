@@ -19,7 +19,9 @@
       <label for="stream_range">Optional numeric column</label><input type="text" name="range_column" id="stream_range" placeholder="quantity">
       <label for="stream_min">Minimum</label><input type="text" name="range_min" id="stream_min">
       <label for="stream_max">Maximum</label><input type="text" name="range_max" id="stream_max">
-      <button type="submit" class="cleaner-primary">Scan and create quarantine index</button>
+      <button type="submit" class="cleaner-primary" formaction="/clean/jobs">Queue background scan</button>
+      <button type="submit" class="cleaner-secondary">Scan now (wait for result)</button>
+      <a class="cleaner-secondary" href="/clean/jobs">View queued jobs</a>
     </form>
   </section>
   {% if scan %}
