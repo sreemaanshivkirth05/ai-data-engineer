@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from engineer_runtime.studio_access import StudioAccessMiddleware, accounts, access_summary, approval_permitted
 
 from analyst_runtime.agentic_analysis_runtime import run_agentic_analysis_pipeline
 from engineer_runtime.cleaning_pipeline import run_cleaning_pipeline
@@ -30,6 +31,9 @@ from orchestrator import run_full_pipeline
 # ======================================================
 
 app = FastAPI()
+if os.getenv('ENVIRONMENT', '').lower() == 'production' and not accounts():
+    raise RuntimeError('CLEANER_AUTH_ACCOUNTS must be configured for production')
+app.add_middleware(StudioAccessMiddleware)
 if os.getenv("ENVIRONMENT", "").lower() == "production" and not os.getenv("SESSION_SECRET_KEY"):
     raise RuntimeError("SESSION_SECRET_KEY must be configured for production")
 app.add_middleware(
@@ -40,6 +44,7 @@ app.add_middleware(
 )
 
 templates = Jinja2Templates(directory="templates")
+templates.env.globals["studio_access"] = access_summary
 
 os.makedirs("outputs", exist_ok=True)
 os.makedirs("datasets", exist_ok=True)
@@ -823,6 +828,8 @@ async def use_cleaned_for_analysis(
 
 @app.get("/clean/review")
 async def show_cleaning_review(request: Request):
+    if not approval_permitted():
+        return PlainTextResponse("Approvals disabled for this account.", status_code=403)
     state = load_session_state(request)
     run_id = state.get("review_run_id")
     token = state.get("review_token")
@@ -857,6 +864,8 @@ async def approve_cleaning_review(
     review_token: str = Form(...),
     confirm: str = Form(""),
 ):
+    if not approval_permitted():
+        return PlainTextResponse("Approvals disabled for this account.", status_code=403)
     state = load_session_state(request)
     current = get_current_shared_dataset(request) or {}
     summary = state.get("latest_cleaning_run") or {}
@@ -979,6 +988,8 @@ async def restore_cleaning_review(
     review_token: str = Form(...),
     confirm: str = Form(""),
 ):
+    if not approval_permitted():
+        return PlainTextResponse("Approvals disabled for this account.", status_code=403)
     state = load_session_state(request)
     current = state.get("shared_dataset") or {}
     summary = dict(state.get("latest_cleaning_run") or {})
@@ -1334,6 +1345,7 @@ async def studio_overview(request: Request):
         "latest_architecture_available": bool(state.get("latest_architecture_report")),
         "latest_cleaning_run": state.get("latest_cleaning_run"),
         "latest_stream_scan": state.get("latest_stream_scan"),
+        "studio_access": access_summary(),
         "updated_at": state.get("updated_at"),
         "message": message,
     }
