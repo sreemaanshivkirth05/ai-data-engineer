@@ -52,6 +52,8 @@ export type BusinessContractResult = {
 export type CleanerPlannerStatus = {
   mode: "ai" | "deterministic";
   requested_ai: boolean;
+  diagnostic?: string;
+  elapsed_ms?: number;
   provider: string;
   reason: string;
   omitted_steps: number;
