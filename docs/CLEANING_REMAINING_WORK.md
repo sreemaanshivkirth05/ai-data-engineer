@@ -1,3 +1,61 @@
+# Release gate: Studio authentication and role-bound Cleaner approvals
+
+## Implemented
+
+Optional operator-provisioned authentication now protects Studio HTTP routes,
+including Cleaner downloads. Production requires both configured accounts and
+the existing session signing secret; it fails closed without configuration.
+The local development default remains anonymous.
+
+- Accounts use unique, randomly generated high-entropy tokens, not
+  human-chosen passwords. Only SHA-256 token digests and roles are configured.
+- An analyst can run validation and obtain normal validated exports but
+  cannot execute reviewed corrections or rollback. Approvers can approve
+  their own session's eligible corrections and restore its original export.
+- Review permissions are checked at both the route and execution boundaries.
+  Session cookies are reset on account switch or credential rotation.
+- Authenticated approval and rollback events record the configured account
+  identifier. No credential is written to an audit event.
+- The Cleaner and React overview display access mode and role. Mutating
+  authenticated requests with a mismatched Origin or cross-site fetch
+  metadata are rejected.
+
+## Operator setup (do not commit credentials)
+
+Generate separate random tokens locally:
+
+```powershell
+python -m engineer_runtime.studio_access reviewer --role approver
+python -m engineer_runtime.studio_access analyst --role analyst
+```
+
+Store the printed login tokens privately. Combine the printed configuration
+objects into a single JSON object and supply it as the environment variable
+CLEANER_AUTH_ACCOUNTS. Each entry contains a role and token_sha256 digest.
+Use the account name and its private token in the browser's HTTP Basic
+authentication dialog. Use TLS, a stable strong SESSION_SECRET_KEY,
+STUDIO_PUBLIC_ORIGIN matching the deployed HTTPS origin, reverse-proxy rate
+limits, and protected private storage for a deployment. Changing the token
+or removing an account invalidates its ability to use existing session data.
+
+No live credentials were created or configured in the project by this
+change. Development without account configuration still works as before.
+Do not expose anonymous development mode to untrusted networks.
+
+## Remaining security and release work
+
+This is an operator-managed account mechanism, not enterprise SSO, MFA,
+a login/logout experience, or delegated approval between distinct users.
+Shared visualization paths outside the Cleaner and other modules still
+need a full multi-tenant authorization review. Reverse-proxy enforcement,
+secret management, durable jobs, cross-store crash recovery, out-of-core
+correction, safe destructive rules, real-provider tests, independent
+benchmarks and final browser testing remain release gates.
+
+Regression coverage: tests/test_studio_access.py.
+
+---
+
 # Cleaner release hardening — rollback, large-file validation and retention
 
 ## Latest additions
