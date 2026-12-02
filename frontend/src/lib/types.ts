@@ -1,0 +1,190 @@
+export type DatasetInfo = {
+  name: string; format: string | null; size_kb: number | null;
+  rows: number | null; columns: number | null;
+  duplicate_rows: number | null; missing_pct: number | null;
+};
+export type MissingColumn = { name: string; missing: number };
+
+export type StudioAccess = {
+  mode: "authenticated" | "local_session";
+  account: string | null;
+  role: "analyst" | "approver" | null;
+  can_review: boolean;
+};
+
+/** Queued streaming validation job (backend: engineer_runtime/cleaner_jobs.py). */
+export type CleanerJob = {
+  id: string;
+  kind: "validation" | "correction_preview" | string;
+  state: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
+  stage: string;
+  rows_processed: number;
+  attempt: number;
+  created_at: string | number;
+  updated_at: string | number;
+  cancel_requested: boolean;
+  error: string | null;
+  artifacts_retired: boolean;
+  result: {
+    rows?: number; columns?: number; quarantine_rows?: number; empty_cells?: number;
+    duplicate_groups?: number; duplicate_key_rows?: number; missing_key_rows?: number;
+    range_violations?: number; key_check_enabled?: boolean; range_check_enabled?: boolean;
+    engine?: string; changes_applied?: boolean;
+    output_rows?: number; duplicate_rows_removed?: number; filled_cells?: number;
+    conflicting_key_groups?: number; business_keys?: string[];
+    fill_column?: string; fill_value?: string;
+    approved?: boolean; approved_by?: string; output_sha256?: string;
+  } | null;
+};
+export type JobsResponse = {
+  jobs: CleanerJob[];
+  review_token: string;
+  can_review: boolean;
+  limits: { file_bytes: number; rows: number; columns: number; cells: number; disk_bytes: number };
+};
+export type StreamScan = NonNullable<CleanerJob["result"]>;
+
+export type DateContractResult = {
+  rule_id: string; column: string; format: string;
+  status: "valid" | "violations" | "no_values";
+  checked_rows: number; valid_rows: number; invalid_rows: number; missing_rows: number;
+  example_invalid_rows: number[];
+};
+
+/** Privacy-minimal cleaner status contract (backend: engineer_runtime/cleaning_contract.py). */
+export type CleaningRunStatus = {
+  schema_version: number;
+  status: "validated" | "validated_pending_review" | "failed";
+  headline: string; description: string; run_id: string | null;
+  applied_steps: number; converted_cells?: number; execution_engine?: string;
+  output_format?: string | null; date_contract?: DateContractResult | null;
+  spreadsheet_risk_detected?: boolean; source_warnings?: string[];
+  review_required_steps: number; reviewable_steps?: number;
+  approved_steps?: number; approved_cells?: number; policy_version?: string;
+  can_rollback?: boolean; rolled_back?: boolean;
+  planner_status?: string | null; resource_usage?: Record<string, unknown> | null;
+  business_contracts?: ContractResult[];
+  failed_steps: number; changes_applied: boolean;
+  source_issue_count: number; planner_issue_count: number;
+  quality_assessed: boolean; business_quality: "not_assessed";
+  can_approve: boolean; validation_passed: boolean; completed_at: string;
+};
+
+export type StudioOverview = {
+  dataset: DatasetInfo | null;
+  missing_by_column: MissingColumn[];
+  latest_cleaning_run: CleaningRunStatus | null;
+  latest_analysis_available: boolean;
+  latest_architecture_available: boolean;
+  latest_cleaner_job: CleanerJob | null;
+  latest_stream_scan: StreamScan | null;
+  studio_access: StudioAccess;
+  updated_at: string | null;
+  message: string | null;
+};
+
+export type PublicDataset = { name: string; source: string; size_kb: number | null; format: string | null };
+
+export type ColumnProfile = {
+  name: string; dtype: string; null_count: number; null_pct: number;
+  unique_count: number; unique_ratio: number; is_candidate_key?: boolean;
+  [key: string]: unknown;
+};
+export type QualityColumn = {
+  column: string; physical_type: string; semantic_hint: string;
+  semantic_confidence: string; semantic_evidence: string; protected: boolean;
+  issues: Array<string | { type?: string; message?: string; [key: string]: unknown }>;
+  recommendation?: string;
+};
+export type ReviewDecision = {
+  index: number; fingerprint: string; action: string; column: string;
+  decision: string; reason: string;
+  candidate_rows?: number | null; impact_basis?: string; [key: string]: unknown;
+};
+export type CleanResult = {
+  status: string; execution_outcome: string; publication_status: string;
+  source_sha256: string; output_format: string; text_encoding: string;
+  spreadsheet_risk_detected: boolean; source_warnings: string[];
+  rows_before_cleaning: number; rows_after_cleaning: number; duplicates_removed: number;
+  cleaning_summary: {
+    outcome: string; execution_engine: string; converted_cells: number;
+    applied_steps: number; review_required_steps: number; failed_steps: number;
+    changed_columns: string[]; changes_applied: boolean; validation_passed: boolean;
+    reviewable_steps?: number;
+  };
+  dataset_profile: {
+    row_count: number; column_count: number; duplicate_rows: number;
+    overall_missing_pct: number; column_profiles: ColumnProfile[];
+  };
+  quality_diagnostics: { columns: QualityColumn[]; requires_review: boolean };
+  cleaning_preview: { reviews: ReviewDecision[]; source_unchanged: boolean };
+  cleaning_validation: {
+    passed: boolean; errors: string[]; rows_before: number; rows_after: number;
+    columns_preserved: boolean; protected_columns: string[]; changed_columns: string[];
+    failed_steps: number; review_required_steps: number; applied_steps: number;
+  };
+  cleaning_audit: { run_id: string; steps: unknown[]; execution: ReviewDecision[] };
+  cleaning_plan: {
+    issues: Array<{ column: string; issue_type: string; severity: string; recommendation: string }>;
+    cleaning_steps: Array<{ action: string; column: string; reason: string; parameters?: Record<string, unknown> }>;
+    validation_checks: string[];
+  };
+  cleaning_ui: CleaningRunStatus;
+  business_contracts?: ContractResult[];
+  date_contract?: ContractResult | null;
+  dataset_profile_markdown?: string;
+  preview_before: Array<Record<string, unknown>>;
+  preview_after: Array<Record<string, unknown>>;
+  download_url: string;
+  dataset: PublicDataset | null;
+};
+
+export type ReviewChoice = {
+  column: string; fingerprint: string; candidate_cells: number;
+  examples?: Array<{ row: number; before: string; after: string }>;
+};
+export type ContractResult = {
+  rule_id: string; title?: string; column: string;
+  status: "valid" | "violations" | "no_values";
+  checked_rows: number; valid_rows: number; invalid_rows: number; missing_rows: number;
+  example_invalid_rows: number[]; detail?: string; candidate_rows?: number;
+};
+export type ReviewData = {
+  run_id: string; token: string; choices: ReviewChoice[];
+  can_rollback?: boolean; rolled_back?: boolean;
+  approved_steps: number; approved_cells: number; policy_version: string;
+  events: Array<{ at: string; actor: string; changed_cells: number; fingerprint: string; policy_version: string }>;
+};
+
+export type Insight = { title: string; value: string | number; detail?: string; type?: string };
+export type ChartSpec = {
+  type: string; title: string; description?: string; role?: string;
+  primary?: boolean; option: Record<string, unknown>;
+};
+export type AnalysisReport = {
+  question: string; intent?: string; question_goal?: string; target?: string;
+  direct_answer?: string; executive_summary?: string;
+  show_kpis?: boolean; kpis?: Record<string, unknown>;
+  drivers?: string[]; aggregation?: string; time_column?: string;
+  top_insights?: Insight[]; business_impact?: string[]; recommended_actions?: string[];
+  risks_or_limitations?: string[]; follow_up_questions?: string[];
+  charts?: ChartSpec[];
+  narrative?: { title?: string; summary?: string; paragraphs?: string[] };
+  story?: { title?: string; headline?: string; key_points?: string[]; business_view?: string[] };
+  data_quality_summary?: Record<string, unknown>;
+  dataset_summary?: Record<string, unknown>;
+  active_dataset?: PublicDataset;
+  error?: string;
+};
+
+export type ArchitectResult = {
+  domain?: string; data_contract: string; pipeline_architecture: string; storage: string;
+  orchestration: string; security: string; cost: string; diagram: string;
+  dataset: PublicDataset | null; generated_at?: string | null;
+};
+export type StoredAnalysis = Omit<AnalysisReport, "narrative" | "story"> & {
+  generated_at: string; dataset_name: string; narrative_summary?: string;
+  story_headline?: string; quality?: Record<string, unknown>;
+};
+export type StoredArchitecture = ArchitectResult & { generated_at: string; dataset_name: string };
+export type ReportsResponse = { analysis: StoredAnalysis | null; architecture: StoredArchitecture | null };

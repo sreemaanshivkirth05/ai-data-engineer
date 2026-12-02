@@ -1,11 +1,76 @@
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; --background: 222 22% 9%; --foreground: 210 23% 91%; --card: 223 18% 12%; --border: 219 15% 22%; --muted: 220 9% 59%; --primary: 210 91% 65%; --accent: 220 19% 16%; --success: 159 55% 50%; }
-* { box-sizing: border-box; }
-html, body, #root { min-height: 100%; }
-body { margin: 0; background: hsl(var(--background)); color: hsl(var(--foreground)); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
-button, input { font: inherit; }
-button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
-::selection { background: #325789; color: #fff; }
+/* Design tokens: HSL channels so Tailwind can apply alpha. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: 216 28% 7%;
+  --surface: 216 24% 10%;
+  --raised: 216 22% 14%;
+  --line: 216 16% 21%;
+  --fg: 210 30% 94%;
+  --muted: 214 14% 64%;
+  --brand: 208 92% 62%;
+  --brand-fg: 216 40% 8%;
+  --ok: 160 58% 48%;
+  --warn: 38 94% 60%;
+  --bad: 4 82% 66%;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: 210 24% 96%;
+  --surface: 0 0% 100%;
+  --raised: 210 24% 94%;
+  --line: 212 18% 84%;
+  --fg: 218 34% 12%;
+  --muted: 215 14% 38%;
+  --brand: 212 86% 40%;
+  --brand-fg: 0 0% 100%;
+  --ok: 162 80% 26%;
+  --warn: 32 92% 30%;
+  --bad: 4 72% 42%;
+}
+
+@layer base {
+  html { font-feature-settings: "tnum" 1, "cv11" 1; }
+  body {
+    @apply bg-bg font-sans text-sm text-fg antialiased;
+    margin: 0;
+  }
+  h1, h2, h3 { @apply font-semibold tracking-tight; }
+  :focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; border-radius: 4px; }
+  ::selection { background: hsl(var(--brand) / 0.35); }
+  table { border-collapse: collapse; }
+  * { scrollbar-width: thin; scrollbar-color: hsl(var(--line)) transparent; }
+}
+
+@layer components {
+  .num { @apply font-mono tabular-nums; }
+  .prose-studio { @apply text-sm leading-6 text-fg; max-width: 78ch; }
+  .prose-studio h1 { @apply mb-3 mt-6 text-lg; }
+  .prose-studio h2 { @apply mb-2 mt-6 text-base; }
+  .prose-studio h3 { @apply mb-2 mt-5 text-sm; }
+  .prose-studio p { @apply my-3; }
+  .prose-studio ul { @apply my-3 list-disc pl-5; }
+  .prose-studio ol { @apply my-3 list-decimal pl-5; }
+  .prose-studio li { @apply my-1; }
+  .prose-studio code { @apply rounded bg-raised px-1 py-0.5 font-mono text-[12px]; }
+  .prose-studio pre { @apply my-3 overflow-x-auto rounded-md border border-line bg-raised p-3; }
+  .prose-studio pre code { @apply bg-transparent p-0; }
+  .prose-studio table { @apply my-4 block w-full overflow-x-auto text-xs; }
+  .prose-studio th { @apply border border-line bg-raised px-3 py-2 text-left font-semibold; }
+  .prose-studio td { @apply border border-line px-3 py-2 align-top; }
+  .prose-studio a { @apply text-brand underline underline-offset-2; }
+  .prose-studio blockquote { @apply my-3 border-l-2 border-line pl-4 text-muted; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

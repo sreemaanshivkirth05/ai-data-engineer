@@ -856,16 +856,17 @@ async def show_cleaning_review(request: Request):
     )
 
 
-@app.post("/clean/review/apply")
-async def approve_cleaning_review(
-    request: Request,
-    run_id: str = Form(...),
-    rule_fingerprint: str = Form(...),
-    review_token: str = Form(...),
-    confirm: str = Form(""),
-):
+class ReviewBlocked(Exception):
+    """A review approval or rollback was rejected; carries the HTTP status to report."""
+    def __init__(self, message: str, status_code: int = 409):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def perform_review_apply(request: Request, run_id: str, rule_fingerprint: str,
+                         review_token: str, confirm: str) -> None:
     if not approval_permitted():
-        return PlainTextResponse("Approvals disabled for this account.", status_code=403)
+        raise ReviewBlocked("Approvals disabled for this account.", 403)
     state = load_session_state(request)
     current = get_current_shared_dataset(request) or {}
     summary = state.get("latest_cleaning_run") or {}
@@ -873,7 +874,7 @@ async def approve_cleaning_review(
             or run_id != summary.get("run_id")
             or review_token != state.get("review_token")
             or not current.get("path") or current.get("source") != "cleaner_output"):
-        return PlainTextResponse("Review approval is missing or stale.", status_code=409)
+        raise ReviewBlocked("Review approval is missing or stale.")
     try:
         result = approve_trim(
             run_id=run_id, session_id=ensure_session_id(request),
@@ -881,7 +882,7 @@ async def approve_cleaning_review(
             current_dataset_path=current["path"],
         )
     except (ValueError, OSError, KeyError, TypeError) as error:
-        return PlainTextResponse("Approval blocked: " + str(error), status_code=409)
+        raise ReviewBlocked("Approval blocked: " + str(error))
     # The output changed and passed round-trip validation. Update the session
     # dataset so download/analysis and React point to the reviewed version.
     state["shared_dataset"] = build_dataset_meta(result["output_path"], source="cleaner_output")
@@ -904,6 +905,20 @@ async def approve_cleaning_review(
     state["latest_cleaning_run"] = summary
     state["review_token"] = result["token"]
     save_session_state(request, state)
+
+
+@app.post("/clean/review/apply")
+async def approve_cleaning_review(
+    request: Request,
+    run_id: str = Form(...),
+    rule_fingerprint: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    try:
+        perform_review_apply(request, run_id, rule_fingerprint, review_token, confirm)
+    except ReviewBlocked as error:
+        return PlainTextResponse(str(error), status_code=error.status_code)
     return RedirectResponse("/clean/review?applied=1", status_code=303)
 
 
@@ -1113,26 +1128,20 @@ async def download_stream_report(request: Request):
                         headers={"Cache-Control": "no-store"})
 
 
-@app.post("/clean/review/rollback")
-async def restore_cleaning_review(
-    request: Request,
-    run_id: str = Form(...),
-    review_token: str = Form(...),
-    confirm: str = Form(""),
-):
+def perform_review_rollback(request: Request, run_id: str, review_token: str, confirm: str) -> None:
     if not approval_permitted():
-        return PlainTextResponse("Approvals disabled for this account.", status_code=403)
+        raise ReviewBlocked("Approvals disabled for this account.", 403)
     state = load_session_state(request)
     current = state.get("shared_dataset") or {}
     summary = dict(state.get("latest_cleaning_run") or {})
     if (confirm != "yes" or run_id != state.get("review_run_id")
             or run_id != summary.get("run_id") or review_token != state.get("review_token")
             or current.get("source") != "cleaner_output" or not current.get("path")):
-        return PlainTextResponse("Rollback confirmation is missing or stale.", status_code=409)
+        raise ReviewBlocked("Rollback confirmation is missing or stale.")
     try:
         result = rollback_review(run_id, ensure_session_id(request), review_token, current["path"])
     except (ValueError, OSError, KeyError, TypeError) as error:
-        return PlainTextResponse("Rollback blocked: " + str(error), status_code=409)
+        raise ReviewBlocked("Rollback blocked: " + str(error))
     # Publish the restored file and its matching session summary together.
     state["shared_dataset"] = build_dataset_meta(result["output_path"], source="cleaner_output")
     summary["applied_steps"] = max(0, int(summary["applied_steps"]) - result["reverted_steps"])
@@ -1148,7 +1157,89 @@ async def restore_cleaning_review(
     state["latest_cleaning_run"] = summary
     state["review_token"] = result["token"]
     save_session_state(request, state)
+
+
+@app.post("/clean/review/rollback")
+async def restore_cleaning_review(
+    request: Request,
+    run_id: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    try:
+        perform_review_rollback(request, run_id, review_token, confirm)
+    except ReviewBlocked as error:
+        return PlainTextResponse(str(error), status_code=error.status_code)
     return RedirectResponse("/clean/review?rolled_back=1", status_code=303)
+
+
+CONTRACT_FIELDS = ("decimal_column", "decimal_precision", "decimal_scale", "category_column",
+                   "category_allowed", "category_mappings", "missing_column", "missing_placeholders",
+                   "missing_required", "business_keys", "range_column", "range_min", "range_max",
+                   "allow_ai_planner", "enable_reviewed_corrections")
+
+
+def perform_clean(request: Request, dataset: UploadFile, business_requirements: str,
+                  text_encoding: str, date_column: str, date_format: str,
+                  contract_config: Dict[str, Any]) -> Dict[str, Any]:
+    """Shared by the Jinja page and the JSON API. Raises on any rejected input."""
+    dataset_path = None
+    cleaned_path = None
+    try:
+        dataset_path = save_upload_file(dataset, byte_limit=cleaner_limits()['max_file_bytes'])
+
+        result = run_cleaning_pipeline(
+            dataset_path=dataset_path,
+            business_requirements=business_requirements,
+            text_encoding=text_encoding,
+            date_column=date_column,
+            date_format=date_format,
+            business_contracts=contract_config,
+            allow_ai_planner=bool(contract_config.get("allow_ai_planner")),
+        )
+
+        cleaned_path = result.get("cleaned_file_path")
+        if not cleaned_path or not os.path.isfile(cleaned_path):
+            raise ValueError("Validated output is missing; review was not registered")
+        review = register_review(
+            run_id=result["cleaning_audit"]["run_id"],
+            session_id=ensure_session_id(request),
+            source_path=result["original_dataset_path"],
+            output_path=cleaned_path,
+            steps=result["reviewable_suggestions"],
+            source_hash=result["source_sha256"],
+        )
+        result["cleaning_summary"]["review_executable"] = review["reviewable_steps"] > 0
+        result["cleaning_summary"]["reviewable_steps"] = review["reviewable_steps"]
+        set_current_shared_dataset(request, cleaned_path, source="cleaner_output")
+        result["cleaning_ui"] = build_cleaning_run_status(result)
+        state = load_session_state(request)
+        state["latest_cleaning_run"] = result["cleaning_ui"]
+        state["review_run_id"] = result["cleaning_audit"]["run_id"]
+        state["review_token"] = review["token"]
+        save_session_state(request, state)
+        return result
+    except Exception as e:
+        # A rejected input must not become the session's active dataset.
+        # Do not retain the failed upload on disk.
+        if dataset_path and os.path.isfile(dataset_path):
+            try:
+                os.remove(dataset_path)
+            except OSError:
+                pass
+        state = load_session_state(request)
+        state["latest_cleaning_run"] = build_failed_cleaning_run()
+        state["review_run_id"] = None
+        state["review_token"] = None
+        save_session_state(request, state)
+        logger.warning("Cleaner attempt rejected: %s", type(e).__name__)
+        active = get_current_shared_dataset(request) or {}
+        if cleaned_path and cleaned_path != active.get("path") and os.path.isfile(cleaned_path):
+            try:
+                os.remove(cleaned_path)
+            except OSError:
+                logger.warning("Unpublished Cleaner output cleanup failed")
+        raise
 
 
 @app.post("/clean")
@@ -1176,8 +1267,6 @@ async def clean_dataset(
     enable_reviewed_corrections: bool = Form(False),
 ):
     ensure_session_id(request)
-    dataset_path = None
-    cleaned_path = None
     contract_config = {
         "decimal_column": decimal_column,
         "decimal_precision": decimal_precision,
@@ -1195,87 +1284,34 @@ async def clean_dataset(
         "allow_ai_planner": allow_ai_planner,
         "enable_reviewed_corrections": enable_reviewed_corrections,
     }
-
+    page_context = {
+        "business_requirements": business_requirements,
+        "text_encoding": text_encoding,
+        "date_column": date_column,
+        "date_format": date_format,
+        "contract_config": contract_config,
+    }
     try:
-        dataset_path = save_upload_file(dataset, byte_limit=cleaner_limits()['max_file_bytes'])
-
-        result = run_cleaning_pipeline(
-            dataset_path=dataset_path,
-            business_requirements=business_requirements,
-            text_encoding=text_encoding,
-            date_column=date_column,
-            date_format=date_format,
-            business_contracts=contract_config,
-            allow_ai_planner=allow_ai_planner,
-        )
-
-        cleaned_path = result.get("cleaned_file_path")
-        if not cleaned_path or not os.path.isfile(cleaned_path):
-            raise ValueError("Validated output is missing; review was not registered")
-        review = register_review(
-            run_id=result["cleaning_audit"]["run_id"],
-            session_id=ensure_session_id(request),
-            source_path=result["original_dataset_path"],
-            output_path=cleaned_path,
-            steps=result["reviewable_suggestions"],
-            source_hash=result["source_sha256"],
-        )
-        result["cleaning_summary"]["review_executable"] = review["reviewable_steps"] > 0
-        result["cleaning_summary"]["reviewable_steps"] = review["reviewable_steps"]
-        set_current_shared_dataset(request, cleaned_path, source="cleaner_output")
-        result["cleaning_ui"] = build_cleaning_run_status(result)
-        state = load_session_state(request)
-        state["latest_cleaning_run"] = result["cleaning_ui"]
-        state["review_run_id"] = result["cleaning_audit"]["run_id"]
-        state["review_token"] = review["token"]
-        save_session_state(request, state)
-
+        result = perform_clean(request, dataset, business_requirements, text_encoding,
+                               date_column, date_format, contract_config)
         return templates.TemplateResponse(
             request,
             "engineer.html",
             {
                 "request": request,
                 "result": result,
-                "business_requirements": business_requirements,
-                "text_encoding": text_encoding,
-                "date_column": date_column,
-                "date_format": date_format,
-                "contract_config": contract_config,
+                **page_context,
                 "shared_dataset": get_current_shared_dataset(request),
             }
         )
-
     except Exception as e:
-        # A rejected input must not become the session's active dataset.
-        # Do not retain the failed upload on disk.
-        if dataset_path and os.path.isfile(dataset_path):
-            try:
-                os.remove(dataset_path)
-            except OSError:
-                pass
-        state = load_session_state(request)
-        state["latest_cleaning_run"] = build_failed_cleaning_run()
-        state["review_run_id"] = None
-        state["review_token"] = None
-        save_session_state(request, state)
-        logger.warning("Cleaner attempt rejected: %s", type(e).__name__)
-        active = get_current_shared_dataset(request) or {}
-        if cleaned_path and cleaned_path != active.get("path") and os.path.isfile(cleaned_path):
-            try:
-                os.remove(cleaned_path)
-            except OSError:
-                logger.warning("Unpublished Cleaner output cleanup failed")
         return templates.TemplateResponse(
             request,
             "engineer.html",
             {
                 "request": request,
                 "result": {"status": "error", "report": {"error": str(e)}},
-                "business_requirements": business_requirements,
-                "text_encoding": text_encoding,
-                "date_column": date_column,
-                "date_format": date_format,
-                "contract_config": contract_config,
+                **page_context,
                 "shared_dataset": get_current_shared_dataset(request),
             },
             status_code=422,
@@ -1285,6 +1321,52 @@ async def clean_dataset(
 # ======================================================
 # ARCHITECTURE ENDPOINTS
 # ======================================================
+
+def perform_design(request: Request, requirements: str, dataset: Optional[UploadFile],
+                   existing_dataset_path: str) -> Dict[str, Any]:
+    """Shared by the Jinja page and the JSON API. Raises on pipeline failure."""
+    dataset_profile = {}
+    shared_meta = get_current_shared_dataset(request)
+
+    dataset_path = None
+
+    if dataset and dataset.filename:
+        dataset_path = save_upload_file(dataset)
+        set_current_shared_dataset(request, dataset_path, source="manual_upload_architecture")
+    elif existing_dataset_path:
+        normalized = existing_dataset_path.replace("\\", "/")
+        if shared_meta and shared_meta.get("path") == normalized and os.path.isfile(normalized):
+            dataset_path = normalized
+    elif shared_meta and shared_meta.get("path") and os.path.exists(shared_meta["path"]):
+        dataset_path = shared_meta["path"]
+
+    if dataset_path:
+        try:
+            from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
+            profiler = DatasetProfilerAgent(dataset_path)
+            profile_result = profiler.run()
+            dataset_profile = profile_result.get("profile", {})
+        except Exception as profile_err:
+            print(f"Dataset profiling skipped: {profile_err}")
+
+    result = run_architect_pipeline(
+        business_requirements=requirements,
+        dataset_profile=dataset_profile,
+        enable_web_search=True
+    )
+
+    result["pipeline_architecture"] = result.get("ingestion_strategy", "")
+    result["security"] = result.get("security_governance", "")
+    result["cost"] = result.get("cost_estimation", "")
+    result["diagram"] = result.get("mermaid_diagram", "")
+    result["data_contract"] = result.get("data_contract", "")
+    result["storage"] = result.get("storage_layout", "")
+    result["orchestration"] = result.get("orchestration", "")
+    result["shared_dataset"] = get_current_shared_dataset(request)
+
+    set_latest_architecture_report(request, result)
+    return result
+
 
 @app.post("/design")
 async def design_architecture(
@@ -1297,47 +1379,7 @@ async def design_architecture(
     ensure_session_id(request)
 
     try:
-        dataset_profile = {}
-        shared_meta = get_current_shared_dataset(request)
-
-        dataset_path = None
-
-        if dataset and dataset.filename:
-            dataset_path = save_upload_file(dataset)
-            set_current_shared_dataset(request, dataset_path, source="manual_upload_architecture")
-        elif existing_dataset_path:
-            normalized = existing_dataset_path.replace("\\", "/")
-            if shared_meta and shared_meta.get("path") == normalized and os.path.isfile(normalized):
-                dataset_path = normalized
-        elif shared_meta and shared_meta.get("path") and os.path.exists(shared_meta["path"]):
-            dataset_path = shared_meta["path"]
-
-        if dataset_path:
-            try:
-                from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
-                profiler = DatasetProfilerAgent(dataset_path)
-                profile_result = profiler.run()
-                dataset_profile = profile_result.get("profile", {})
-            except Exception as profile_err:
-                print(f"Dataset profiling skipped: {profile_err}")
-
-        result = run_architect_pipeline(
-            business_requirements=requirements,
-            dataset_profile=dataset_profile,
-            enable_web_search=True
-        )
-
-        result["pipeline_architecture"] = result.get("ingestion_strategy", "")
-        result["security"] = result.get("security_governance", "")
-        result["cost"] = result.get("cost_estimation", "")
-        result["diagram"] = result.get("mermaid_diagram", "")
-        result["data_contract"] = result.get("data_contract", "")
-        result["storage"] = result.get("storage_layout", "")
-        result["orchestration"] = result.get("orchestration", "")
-        result["shared_dataset"] = get_current_shared_dataset(request)
-
-        set_latest_architecture_report(request, result)
-
+        result = perform_design(request, requirements, dataset, existing_dataset_path)
         return templates.TemplateResponse(
             request,
             "architect.html",
@@ -1487,6 +1529,268 @@ async def studio_overview(request: Request):
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
+# ======================================================
+# REACT STUDIO JSON API (additive; the Jinja routes above are unchanged)
+# ======================================================
+
+def json_safe(value: Any) -> Any:
+    """Make pipeline output strictly JSON-serializable (no NaN/Inf, numpy or pandas scalars)."""
+    import math
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if hasattr(value, "item"):
+        try:
+            return json_safe(value.item())
+        except Exception:
+            pass
+    return str(value)
+
+
+def studio_json(payload: Any, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(json_safe(payload), status_code=status_code,
+                        headers={"Cache-Control": "no-store"})
+
+
+def api_error(message: str, status_code: int = 400, **extra: Any) -> JSONResponse:
+    return studio_json({"error": message, **extra}, status_code)
+
+
+def public_dataset(meta: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Dataset metadata without the server-side file path."""
+    if not meta or not meta.get("path"):
+        return None
+    return {key: meta.get(key) for key in ("name", "source", "size_kb", "format")}
+
+
+@app.post("/api/studio/dataset")
+async def studio_upload_dataset(request: Request, file: UploadFile = File(...)):
+    """Upload a dataset into the session without running any workspace."""
+    ensure_session_id(request)
+    path = None
+    try:
+        path = save_upload_file(file, byte_limit=cleaner_limits()['max_file_bytes'])
+        from data_access.loaders import load_dataset
+        load_dataset(path)  # fail closed: reject anything the shared loader cannot read
+        set_current_shared_dataset(request, path, source="manual_upload")
+        return studio_json({"dataset": public_dataset(get_current_shared_dataset(request))})
+    except Exception as error:
+        if path and os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        logger.warning("Studio dataset upload rejected: %s", type(error).__name__)
+        return api_error(str(error), 422)
+
+
+@app.post("/api/studio/clean")
+async def studio_clean(
+    request: Request,
+    dataset: UploadFile = File(...),
+    business_requirements: str = Form(""),
+    text_encoding: str = Form("utf-8-sig"),
+    date_column: str = Form(""),
+    date_format: str = Form(""),
+    decimal_column: str = Form(""),
+    decimal_precision: str = Form(""),
+    decimal_scale: str = Form(""),
+    category_column: str = Form(""),
+    category_allowed: str = Form(""),
+    category_mappings: str = Form(""),
+    missing_column: str = Form(""),
+    missing_placeholders: str = Form(""),
+    missing_required: bool = Form(False),
+    business_keys: str = Form(""),
+    range_column: str = Form(""),
+    range_min: str = Form(""),
+    range_max: str = Form(""),
+    allow_ai_planner: bool = Form(False),
+    enable_reviewed_corrections: bool = Form(False),
+):
+    ensure_session_id(request)
+    local = locals()
+    contract_config = {field: local[field] for field in CONTRACT_FIELDS}
+    try:
+        result = perform_clean(request, dataset, business_requirements, text_encoding,
+                               date_column, date_format, contract_config)
+    except Exception as error:
+        return api_error(str(error), 422,
+                         run=load_session_state(request).get("latest_cleaning_run"))
+    public = {key: value for key, value in result.items()
+              if key not in {"original_dataset_path", "cleaned_file_path", "reviewable_suggestions"}}
+    public["download_url"] = "/download-cleaned-dataset"
+    public["dataset"] = public_dataset(get_current_shared_dataset(request))
+    return studio_json(public)
+
+
+@app.get("/api/studio/clean/review")
+async def studio_review(request: Request):
+    if not approval_permitted():
+        return api_error("Approvals disabled for this account.", 403)
+    state = load_session_state(request)
+    run_id = state.get("review_run_id")
+    token = state.get("review_token")
+    summary = state.get("latest_cleaning_run") or {}
+    current = state.get("shared_dataset") or {}
+    if not run_id or summary.get("run_id") != run_id or not current.get("path"):
+        return api_error("No active cleaning review in this session.", 404)
+    session_id = ensure_session_id(request)
+    try:
+        review = review_page_data(run_id, session_id, token)
+        review["events"] = list_run_events(run_id, session_id)
+    except (ValueError, OSError, KeyError) as error:
+        return api_error(str(error), 409)
+    review["token"] = token
+    review["can_rollback"] = bool(summary.get("can_rollback"))
+    review["rolled_back"] = bool(summary.get("rolled_back"))
+    return studio_json(review)
+
+
+@app.post("/api/studio/clean/review/apply")
+async def studio_review_apply(
+    request: Request,
+    run_id: str = Form(...),
+    rule_fingerprint: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    try:
+        perform_review_apply(request, run_id, rule_fingerprint, review_token, confirm)
+    except ReviewBlocked as error:
+        return api_error(str(error), error.status_code)
+    return studio_json({"run": load_session_state(request).get("latest_cleaning_run")})
+
+
+@app.post("/api/studio/clean/review/rollback")
+async def studio_review_rollback(
+    request: Request,
+    run_id: str = Form(...),
+    review_token: str = Form(...),
+    confirm: str = Form(""),
+):
+    try:
+        perform_review_rollback(request, run_id, review_token, confirm)
+    except ReviewBlocked as error:
+        return api_error(str(error), error.status_code)
+    return studio_json({"run": load_session_state(request).get("latest_cleaning_run")})
+
+
+@app.get("/api/studio/jobs")
+async def studio_jobs(request: Request):
+    """Queued large-file validation jobs for this owner, with the queue's limits."""
+    from engineer_runtime.cleaner_jobs import recent
+    from engineer_runtime.streaming_validation import streaming_limits
+    if not request.session.get("job_review_token"):
+        request.session["job_review_token"] = secrets.token_urlsafe(32)
+    return studio_json({
+        "jobs": recent(cleaner_job_owner(request)),
+        "review_token": request.session["job_review_token"],
+        "limits": streaming_limits(),
+        "can_review": approval_permitted(),
+    })
+
+
+@app.post("/api/studio/jobs")
+async def studio_enqueue_job(
+    request: Request, dataset: UploadFile = File(...),
+    separator: str = Form(","), text_encoding: str = Form("utf-8-sig"),
+    business_keys: str = Form(""), range_column: str = Form(""),
+    range_min: str = Form(""), range_max: str = Form(""),
+):
+    """Queue a read-only streaming scan. Never replaces the active dataset."""
+    from engineer_runtime.cleaner_jobs import enqueue, root
+    from engineer_runtime.streaming_validation import streaming_limits
+    path = None
+    try:
+        if os.path.splitext(dataset.filename or "")[1].lower() not in {".csv", ".tsv"}:
+            raise ValueError("Queued validation supports CSV and TSV only")
+        path = save_upload_file(dataset, folder=str(root()), byte_limit=streaming_limits()["file_bytes"])
+        ident = enqueue(cleaner_job_owner(request), path, {
+            "separator": "\t" if separator == "tab" else separator,
+            "encoding": text_encoding, "keys_json": business_keys,
+            "range_column": range_column, "minimum": range_min, "maximum": range_max,
+        })
+    except Exception as error:
+        if path and os.path.isfile(path):
+            os.remove(path)
+        logger.warning("Studio job submission rejected: %s", type(error).__name__)
+        return api_error("Job submission rejected; check file type, size and queue capacity.", 422)
+    finally:
+        await dataset.close()
+    return studio_json({"job_id": ident})
+
+
+@app.post("/api/studio/jobs/{job_id}/cancel")
+async def studio_cancel_job(request: Request, job_id: str, confirm: str = Form("")):
+    from engineer_runtime.cleaner_jobs import cancel
+    if confirm != "yes":
+        return api_error("Cancellation requires confirmation.", 409)
+    if cancel(cleaner_job_owner(request), job_id) is None:
+        return api_error("Job not found.", 404)
+    return studio_json({"status": "cancel_requested"})
+
+
+@app.post("/api/studio/jobs/{job_id}/approve")
+async def studio_approve_job(request: Request, job_id: str, output_hash: str = Form(""),
+                             review_token: str = Form(""), confirm: str = Form("")):
+    from engineer_runtime.cleaner_jobs import approve_correction
+    expected = request.session.get("job_review_token", "")
+    if not approval_permitted():
+        return api_error("Approver role required.", 403)
+    if confirm != "yes" or not expected or not secrets.compare_digest(expected, review_token):
+        return api_error("Explicit review confirmation required.", 409)
+    try:
+        approve_correction(cleaner_job_owner(request), job_id, output_hash)
+    except (ValueError, OSError, KeyError):
+        return api_error("Approval rejected: missing, stale or changed preview.", 409)
+    return studio_json({"status": "approved"})
+
+
+@app.post("/api/studio/design")
+async def studio_design(
+    request: Request,
+    requirements: str = Form(""),
+    dataset: Optional[UploadFile] = File(None),
+    existing_dataset_path: str = Form(""),
+):
+    ensure_session_id(request)
+    try:
+        result = perform_design(request, requirements, dataset, existing_dataset_path)
+    except Exception as error:
+        logger.warning("Studio design failed: %s", type(error).__name__)
+        return api_error(str(error), 500)
+    public = {key: result.get(key, "") for key in (
+        "domain", "data_contract", "pipeline_architecture", "storage",
+        "orchestration", "security", "cost", "diagram")}
+    public["dataset"] = public_dataset(result.get("shared_dataset"))
+    public["generated_at"] = (get_latest_architecture_report(request) or {}).get("generated_at")
+    return studio_json(public)
+
+
+@app.get("/api/studio/reports")
+async def studio_reports(request: Request):
+    """Latest stored analysis and architecture report payloads for this session."""
+    state = load_session_state(request)
+    stored_analysis = state.get("latest_analysis_report")
+    architecture = state.get("latest_architecture_report")
+    analysis = None
+    if stored_analysis:
+        analysis = {key: value for key, value in stored_analysis.items()
+                    if key not in {"raw_report", "active_dataset", "shared_dataset"}}
+        analysis["charts"] = ((stored_analysis.get("raw_report") or {}).get("charts")) or []
+        analysis["dataset"] = public_dataset(stored_analysis.get("active_dataset"))
+    if architecture:
+        architecture = {key: value for key, value in architecture.items()
+                        if key not in {"raw_result", "shared_dataset"}}
+    return studio_json({"analysis": analysis, "architecture": architecture})
+
+
 @app.get("/studio")
 async def studio_redirect():
     return RedirectResponse("/studio/", status_code=307)
@@ -1501,3 +1805,12 @@ async def studio_page():
             status_code=503,
         )
     return FileResponse(bundle, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+
+@app.get("/studio/{spa_path:path}")
+async def studio_spa_fallback(spa_path: str):
+    """Serve the React shell for client-side routes such as /studio/cleaner."""
+    if spa_path.startswith("assets/"):
+        return PlainTextResponse("Not found", status_code=404)
+    return await studio_page()

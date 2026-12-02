@@ -12,10 +12,10 @@ Source of truth: `engineer_runtime/cleaning_contract.py`.
 - `/api/studio/overview` includes `latest_cleaning_run` from the same contract,
   stored in the private session state, without raw values, row previews or
   free-text user instructions.
-- `frontend/src/components/ui/app-1-utils/app-1-data.ts` declares the
-  `CleaningRunStatus` type.
-- `frontend/src/components/ui/app-1.tsx` displays the latest run's actual
-  status and applied/deferred/failed counts.
+- `frontend/src/lib/types.ts` declares the `CleaningRunStatus` type.
+- `frontend/src/pages/Overview.tsx` and
+  `frontend/src/components/cleaner/TrustLedger.tsx` display the latest run's
+  actual status and applied/deferred/failed counts.
 
 The status contract separates:
 1. **Integrity:** whether source/output invariants passed.
@@ -141,7 +141,8 @@ When adding or changing a Cleaner backend feature:
    Increase `CONTRACT_VERSION` for breaking response changes.
 3. Update `templates/engineer.html` to expose applicable controls and states.
    Keep secondary/technical information behind expandable details.
-4. Update `CleaningRunStatus` and its rendering in React if the overview
+4. Update `CleaningRunStatus` in `frontend/src/lib/types.ts` and its rendering
+   in React if the overview
    should display that state. New optional fields must have a safe fallback.
 5. Add backend-to-template and backend-to-JSON assertions in
    `tests/test_cleaner_ui_contract.py`, including failure and zero-change cases.
@@ -162,3 +163,52 @@ Avoid replacing the entire app with multiple incompatible templates. Use
 individual free shadcn/ui blocks for the React application, and the shared
 Studio tokens/CSS for Jinja. The Cleaner page uses
 `static/cleaner-simple.css` with the existing shell and no paid UI dependency.
+
+## Studio JSON API (React workspaces)
+
+The React app at `/studio/` is a full workspace UI, not only the read-only
+overview. It calls the endpoints below, declared in `frontend/src/lib/api.ts`
+and typed in `frontend/src/lib/types.ts`.
+
+The Jinja routes are unchanged. `/clean`, `/design`, `/clean/review/apply` and
+`/clean/review/rollback` now delegate to `perform_clean`, `perform_design`,
+`perform_review_apply` and `perform_review_rollback`, which the JSON endpoints
+call as well, so both surfaces share one execution and validation path.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/studio/overview` | Active dataset stats, latest run, latest job, access summary |
+| POST | `/api/studio/dataset` | Set the session dataset (rejects anything the loader cannot read) |
+| POST | `/api/studio/clear-dataset` | Clear the active dataset |
+| POST | `/api/studio/clean` | Run the cleaner; returns the public result |
+| GET | `/api/studio/clean/review` | Reviewable corrections, token, audit events, rollback state |
+| POST | `/api/studio/clean/review/apply` | Apply one approved correction |
+| POST | `/api/studio/clean/review/rollback` | Restore the original validated export |
+| GET | `/api/studio/jobs` | Queued jobs, queue limits and the job review token |
+| POST | `/api/studio/jobs` | Queue a streaming CSV/TSV scan |
+| POST | `/api/studio/jobs/{id}/cancel` | Request cancellation at the next checkpoint |
+| POST | `/api/studio/jobs/{id}/approve` | Release an approved correction preview |
+| POST | `/analyze` | Analyst (existing JSON endpoint) |
+| POST | `/api/studio/design` | Architect sections plus the Mermaid diagram |
+| GET | `/api/studio/reports` | Latest stored analysis and architecture payloads |
+
+Rules these endpoints keep:
+
+- **No server paths.** `public_dataset()` strips `path`; cleaning responses drop
+  `original_dataset_path`, `cleaned_file_path` and `reviewable_suggestions`.
+- **Errors are JSON**, never an HTML page: `{"error": "..."}` with a 4xx/5xx status.
+- **Strictly serializable.** `json_safe()` converts NaN/Infinity to `null` and
+  numpy/pandas scalars to plain values, so `JSON.parse` never fails.
+- **`Cache-Control: no-store`** on every response.
+- **The same gates as Jinja.** Approval and rollback go through
+  `approval_permitted()` and the run ID, source hash, policy version, step
+  fingerprint and one-time token; a replay or a foreign session is rejected.
+- **A rejected upload never becomes the active dataset**, and a queued scan never
+  becomes one either.
+
+`/studio/<route>` serves the React shell so client-side routes survive a refresh,
+while `/studio/assets/...` still 404s instead of returning HTML.
+
+Tests: `tests/test_studio_json_api.py` covers the public shapes, the approval and
+rollback round trip, role gating, queue submission and the Jinja routes the
+refactor touched.
