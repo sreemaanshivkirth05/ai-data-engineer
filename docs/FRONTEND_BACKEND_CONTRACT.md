@@ -285,3 +285,32 @@ taking the process down; the worker loop also survives a poisoned job.
 `cancel()` returns `None` for a job that already finished, so the route
 answers 409 rather than redirecting and reporting a cancellation that did
 not happen.
+
+## Excel numeric cells, float decimals and retention robustness
+
+`_guard_excel_formatted_identifiers` now screens **every** column, not only
+identifier-named ones: leading zeros that exist solely as a cell number format
+are lost whatever the column is called, so a column displaying `00067` that
+loads as `67` is rejected with instructions to store the value as text.
+Identifier columns additionally reject stored numbers above `2**53`, where a
+double cannot hold every integer and rendering it as text invents digits that
+were never in the source.
+
+`evaluate_decimal` separates *unverifiable* from *violating*. A binary float
+cannot prove an exact decimal — `from_float(19.99)` carries 50 fractional
+digits — so when the value's shortest round-tripping form conforms, it is
+counted in `unverified_numeric_rows` and excluded from both `valid_rows` and
+`invalid_rows` (and from `example_invalid_rows`). A float whose shortest form
+still breaches the contract, such as `0.125` under scale 2, remains a
+violation. `checked_rows = valid_rows + invalid_rows` holds either way.
+
+`retain_inactive` skips a record with an unreadable `created_at` instead of
+aborting part-way through a destructive run, so the returned report always
+accounts for what was deleted. An unreadable session file still stops the run
+before anything is removed, since it may name files that are still in use.
+
+Malformed `keys_json` raises the module's own "Keys must be a JSON array of up
+to eight distinct column names" rather than leaking a parser error to the user.
+
+`sensitive_data` documents its text-only boundary; see the module docstring
+for why it is not widened to numeric cells.

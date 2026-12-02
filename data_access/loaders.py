@@ -231,30 +231,35 @@ def _guard_excel_formatted_identifiers(path, sheet_name, headers):
         return
     from openpyxl import load_workbook
 
-    protected_indices = [
-        (index, label) for index, label in enumerate(headers, start=1)
-        if is_identifier(label)
-    ]
-    if not protected_indices:
+    columns = list(enumerate(headers, start=1))
+    if not columns:
         return
     workbook = load_workbook(path, read_only=True, data_only=False)
     try:
         sheet = workbook[sheet_name]
-        for index, label in protected_indices:
-            for row in sheet.iter_rows(
-                min_row=2, min_col=index, max_col=index
-            ):
+        for index, label in columns:
+            identifier = is_identifier(label)
+            for row in sheet.iter_rows(min_row=2, min_col=index, max_col=index):
                 cell = row[0]
+                if cell.data_type != "n" or not isinstance(cell.value, (int, float)):
+                    continue
                 number_format = str(cell.number_format or "").split(";")[0].strip()
-                if (
-                    cell.data_type == "n"
-                    and isinstance(cell.value, (int, float))
-                    and re.fullmatch(r"0{2,}", number_format)
-                ):
+                # Leading zeros that live only in the cell style are lost in any
+                # column, not just one whose name looks like an identifier.
+                if re.fullmatch(r"0{2,}", number_format):
                     raise ValueError(
-                        f"Excel identifier column '{label}' has numeric cells "
-                        "with display-only leading zeros; convert IDs to stored "
-                        "text before importing."
+                        f"Excel column '{label}' has numeric cells with "
+                        "display-only leading zeros; convert these values to "
+                        "stored text before importing."
+                    )
+                # Above 2**53 a stored double cannot hold every integer, so
+                # rendering it as text invents digits that were never in the
+                # source while presenting them as exact.
+                if identifier and abs(cell.value) > 2 ** 53:
+                    raise ValueError(
+                        f"Excel identifier column '{label}' stores values too "
+                        "large to keep every digit as a number; convert IDs to "
+                        "stored text before importing."
                     )
     finally:
         workbook.close()

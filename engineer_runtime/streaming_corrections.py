@@ -21,6 +21,14 @@ from engineer_runtime.output_safety import is_formula_risk
 POLICY = "stream-correction-v1"
 
 
+def _parse_keys(keys_json):
+    """Parse declared keys, reporting malformed input in our own words."""
+    try:
+        return json.loads(keys_json or "[]")
+    except ValueError:
+        raise ValueError("Keys must be a JSON array of up to eight distinct column names") from None
+
+
 def digest_file(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -46,7 +54,7 @@ def preview_corrections(source, report, output, *, separator=",", encoding="utf-
         raise ValueError("Unsupported delimiter or encoding")
     if not remove_duplicates and not fill_column:
         raise ValueError("Declare at least one correction")
-    keys = json.loads(keys_json or "[]")
+    keys = _parse_keys(keys_json)
     if (not isinstance(keys, list) or len(keys) > 8 or any(not isinstance(k, str) or not k for k in keys)
             or len(set(keys)) != len(keys) or (remove_duplicates and not keys)):
         raise ValueError("Duplicate removal requires explicit distinct business keys")
