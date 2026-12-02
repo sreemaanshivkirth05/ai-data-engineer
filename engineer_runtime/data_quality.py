@@ -12,6 +12,8 @@ from engineer_runtime.column_semantics import classify_column, ISO_DATE_RE, EMAI
 AMBIGUOUS_DATE = re.compile(
     r"^(0?[1-9]|1[0-2])[/.-](0?[1-9]|1[0-2])[/.-]\d{2,4}$"
 )
+# An identifier that reads as "76119.0" came back from a float round-trip.
+FLOAT_SHAPED = re.compile(r"-?\d+\.0+")
 
 
 def diagnose_column(name, series):
@@ -31,9 +33,21 @@ def diagnose_column(name, series):
     non_null = series.dropna()
     tokens = set(column_tokens(name))
 
+    # Missing values are reported for every role. Each role below returns
+    # early, so counting this only inside one of them meant a column that was
+    # 79% empty produced no finding at all and the run read as "0 issues".
+    missing = int(series.isna().sum())
+    if missing and len(series):
+        result["issues"].append({
+            "type": "missing_values",
+            "count": missing,
+            "percent": round(missing * 100.0 / len(series), 2),
+        })
+
     if len(non_null) == 0:
         result["semantic_hint"] = "empty"
-        result["issues"].append({"type": "all_missing", "count": int(series.isna().sum())})
+        if len(series):
+            result["issues"] = [{"type": "all_missing", "count": missing}]
         result["recommendations"].append("Declare the column's intended meaning before imputation")
         return result
 
@@ -48,6 +62,17 @@ def diagnose_column(name, series):
         return result
 
     if role == "id":
+        # An identifier rendered as a float has already been through a numeric
+        # round-trip somewhere upstream, which is how postal codes lose their
+        # leading zeros. The engine must not edit identifiers, but staying
+        # silent let a damaged column be reported as clean.
+        float_shaped = int(values.map(lambda value: bool(FLOAT_SHAPED.fullmatch(value))).sum())
+        if float_shaped:
+            result["issues"].append({"type": "numeric_identifier_suffix", "count": float_shaped})
+            result["recommendations"].append(
+                "Identifiers carry a trailing .0 from an earlier numeric conversion; "
+                "re-export them as text from the source system"
+            )
         result["recommendations"].append(
             "Preserve exact source values, including leading zeros and formatting"
         )
