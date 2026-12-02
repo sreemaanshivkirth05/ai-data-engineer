@@ -43,6 +43,18 @@ ALLOWED_STEP = "trim_whitespace"
 REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder"}
 
 
+class RuleDeclined(ValueError):
+    """A reviewable rule is unavailable. Carries a grounded candidate count.
+
+    Subclasses ValueError so existing fail-closed handlers keep working; the
+    extra fields let the interface explain the refusal instead of hiding it.
+    """
+
+    def __init__(self, message, candidates=None):
+        super().__init__(message)
+        self.candidates = candidates
+
+
 def review_enabled():
     return approval_permitted()
 
@@ -116,13 +128,19 @@ def _trim_pairs(frame, column):
     if not (pd.api.types.is_string_dtype(series) or series.dtype == object):
         raise ValueError("Whitespace review requires a text column")
     if _sensitive_series(column, series):
-        raise ValueError("Sensitive or protected columns cannot be changed by whitespace review")
+        raise RuleDeclined(
+            "Values look like identifiers or contact details, so reviewed edits are blocked here.",
+            candidates=_outer_space_count(series),
+        )
     edits = []
     for position, original in enumerate(series):
         if pd.isna(original):
             continue
         if not isinstance(original, str):
-            raise ValueError("Mixed-type columns require an explicit contract")
+            raise RuleDeclined(
+                "The column mixes text with other types, which needs an explicit contract.",
+                candidates=_outer_space_count(series),
+            )
         # All-whitespace text (including spaces around tabs/newlines) is an
         # ambiguous placeholder, not a safe formatting correction.
         if original.strip() == "":
@@ -131,33 +149,73 @@ def _trim_pairs(frame, column):
         if new == original or new.strip() == "":
             continue   # Empty/whitespace-only values need a distinct rule.
         if new.startswith(FORMULA_PREFIXES):
-            raise ValueError("Potential spreadsheet formulas cannot be exposed by trimming")
+            raise RuleDeclined(
+                "Trimming would expose text that spreadsheets run as a formula.",
+                candidates=_outer_space_count(series),
+            )
         edits.append((position, original, new))
         if len(edits) > MAX_APPROVED_CHANGES:
-            raise ValueError("Review exceeds the per-step change limit")
+            raise RuleDeclined(
+                f"More than {MAX_APPROVED_CHANGES:,} cells qualify, which is above the "
+                "per-rule approval limit. Split the file or declare a contract for this column.",
+                candidates=_outer_space_count(series),
+            )
     return edits
 
 
-def propose_whitespace_rules(frame, max_columns=8):
-    """Generate review-only deterministic suggestions; never execute them."""
-    rules = []
+def _outer_space_count(series):
+    """Count cells with ASCII outer spaces. Read-only; reports no values."""
+    total = 0
+    for value in series:
+        if isinstance(value, str) and value.strip() != "" and value.strip(" ") != value:
+            total += 1
+    return total
+
+
+def _decline(action, column, reason, candidates):
+    return {"action": action, "column": str(column), "reason": str(reason),
+            "candidate_cells": candidates}
+
+
+def survey_whitespace_rules(frame, max_columns=8):
+    """Return offered whitespace rules AND the ones deliberately withheld.
+
+    A refusal that the interface cannot show reads to the user as "this data is
+    clean", which is the opposite of what happened. Declines are reported with
+    a grounded count so held-back work stays visible.
+    """
+    rules, declined = [], []
     for column in frame.columns:
-        if len(rules) >= max_columns:
-            break
         if is_identifier(column):
             continue
         try:
             edits = _trim_pairs(frame, column)
-        except (ValueError, TypeError):
+        except RuleDeclined as refusal:
+            if refusal.candidates:
+                declined.append(_decline(ALLOWED_STEP, column, refusal, refusal.candidates))
             continue
-        if edits:
-            rules.append({
-                "action": ALLOWED_STEP,
-                "column": str(column),
-                "parameters": {"mode": "outer_spaces", "policy_version": POLICY_VERSION},
-                "reason": f"{len(edits)} text cells have outer spaces; explicit review required",
-            })
-    return rules
+        except (ValueError, TypeError):
+            continue  # Not a reviewable text column at all.
+        if not edits:
+            continue
+        if len(rules) >= max_columns:
+            declined.append(_decline(
+                ALLOWED_STEP, column,
+                f"Only the first {max_columns} columns are offered per run; rerun after approving these.",
+                len(edits)))
+            continue
+        rules.append({
+            "action": ALLOWED_STEP,
+            "column": str(column),
+            "parameters": {"mode": "outer_spaces", "policy_version": POLICY_VERSION},
+            "reason": f"{len(edits)} text cells have outer spaces; explicit review required",
+        })
+    return {"rules": rules, "declined": declined}
+
+
+def propose_whitespace_rules(frame, max_columns=8):
+    """Generate review-only deterministic suggestions; never execute them."""
+    return survey_whitespace_rules(frame, max_columns)["rules"]
 
 
 def _rule_pairs(frame, step):
@@ -237,11 +295,12 @@ def _rule_pairs(frame, step):
     return edits
 
 
-def propose_contract_corrections(frame, config, date_contract, results):
-    """Only user-declared, explicitly enabled rules; never AI-provided mappings."""
+def survey_contract_corrections(frame, config, date_contract, results):
+    """Declared corrections that are offered, plus the ones withheld and why."""
     if not config or not config.get("enable_reviewed_corrections") or not review_enabled():
-        return []
+        return {"suggestions": [], "declined": []}
     counts = {}
+    declined = []
     for result in results + ([date_contract] if date_contract else []):
         for column in result.get("columns", [result["column"]]):
             counts[column] = counts.get(column, 0) + 1
@@ -267,9 +326,18 @@ def propose_contract_corrections(frame, config, date_contract, results):
         try:
             if _rule_pairs(frame, step):
                 suggestions.append(step)
-        except (ValueError, TypeError):
-            continue
-    return suggestions
+        except RuleDeclined as refusal:
+            declined.append(_decline(action, column, refusal, refusal.candidates))
+        except (ValueError, TypeError) as refusal:
+            # A declared rule that cannot run is the user's own configuration
+            # coming back as a finding, so it must reach the interface.
+            declined.append(_decline(action, column, refusal, None))
+    return {"suggestions": suggestions, "declined": declined}
+
+
+def propose_contract_corrections(frame, config, date_contract, results):
+    """Only user-declared, explicitly enabled rules; never AI-provided mappings."""
+    return survey_contract_corrections(frame, config, date_contract, results)["suggestions"]
 
 
 def _display_value(value):
@@ -421,16 +489,34 @@ def _read_manifest(run_id, session_id, connection=None):
     return record
 
 
+def _expired(record):
+    deadline = datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds())
+    return datetime.now(timezone.utc) > deadline
+
+
 def _require_active(record):
+    """Gate for granting NEW consent: approvals must be fresh."""
+    _require_restorable(record)
+    if _expired(record):
+        raise ValueError("Review expired; rerun cleaning")
+
+
+def _require_restorable(record):
+    """Gate for undoing consent already given.
+
+    Restoring the original validated export is a return to a hash-verified
+    file that is still on disk, so it stays available after the approval
+    window closes. Letting the undo expire would make an approved change
+    permanent while the data needed to reverse it sits unused.
+    """
     if not review_enabled():
         raise ValueError("Approvals disabled without an authorized approver")
-    if datetime.now(timezone.utc) > datetime.fromisoformat(record["created_at"]) + timedelta(seconds=review_ttl_seconds()):
-        raise ValueError("Review expired; rerun cleaning")
 
 def review_page_data(run_id, session_id, token):
     """Calculate examples fresh in-memory; no source values stored in audit."""
     record = _read_manifest(run_id, session_id)
-    _require_active(record)
+    _require_restorable(record)
+    expired = _expired(record)
     if not token or not secrets.compare_digest(
         hashlib.sha256(token.encode()).hexdigest(), record["token_hash"]
     ):
@@ -442,7 +528,7 @@ def review_page_data(run_id, session_id, token):
         raise ValueError("Validated output changed since planning")
     frame = load_dataset(current).dataframe
     choices = []
-    for item in record["steps"]:
+    for item in [] if expired else record["steps"]:
         if item["status"] != "pending":
             continue
         try:
@@ -458,6 +544,7 @@ def review_page_data(run_id, session_id, token):
             })
     return {
         "run_id": record["run_id"], "choices": choices,
+        "expired": expired,
         "approved_steps": record["approved_steps"],
         "approved_cells": record["approved_cells"],
         "can_rollback": bool(record.get("initial_output_path") and record["approved_steps"] and not record.get("rolled_back")),
@@ -662,7 +749,7 @@ def rollback_review(run_id, session_id, token, current_dataset_path):
     try:
         connection.execute("BEGIN IMMEDIATE")
         record = _read_manifest(run_id, session_id, connection)
-        _require_active(record)
+        _require_restorable(record)
         if not token or not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), record["token_hash"]):
             raise ValueError("Review token expired or invalid")
         if record.get("rolled_back") or not record.get("approved_steps") or not record.get("initial_output_path"):

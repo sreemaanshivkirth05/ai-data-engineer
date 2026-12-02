@@ -212,3 +212,57 @@ while `/studio/assets/...` still 404s instead of returning HTML.
 Tests: `tests/test_studio_json_api.py` covers the public shapes, the approval and
 rollback round trip, role gating, queue submission and the Jinja routes the
 refactor touched.
+
+## Withheld corrections (`declined_corrections`)
+
+A reviewable rule can be found and then deliberately not offered: the column
+holds formula-like text, the candidate count exceeds `MAX_APPROVED_CHANGES`,
+the column mixes types or looks like identifiers/contact details, or the
+per-run column cap is reached. Previously each of those dropped the rule
+silently, so the review tab showed nothing and "no eligible corrections" was
+indistinguishable from "this data is clean".
+
+`run_cleaning_pipeline` now returns `declined_corrections`, and
+`build_cleaning_run_status` carries it in the versioned status (bounded to 20
+entries). Each entry is `{action, column, reason, candidate_cells}` — a count
+and an explanation, never a source value.
+
+- `survey_whitespace_rules()` and `survey_contract_corrections()` return both
+  the offered rules and the withheld ones. `propose_whitespace_rules()` and
+  `propose_contract_corrections()` remain as thin wrappers.
+- `RuleDeclined` (a `ValueError` subclass) carries the grounded count, so
+  existing fail-closed `except ValueError` handlers are unaffected.
+- Shown in `templates/engineer.html` (Transformation review) and in the React
+  cleaner under Findings, plus a "Found but not offered" stat.
+
+## Undo outlives the approval window
+
+`CLEANER_REVIEW_TTL_SECONDS` bounds how long new consent may be *granted*. It
+no longer bounds *withdrawing* consent already given: rollback restores the
+original validated export, which is a hash-verified file still on disk.
+Letting the undo expire made an approved change permanent while the data
+needed to reverse it sat unused.
+
+- `_require_active()` (TTL enforced) still gates `approve_trim`.
+- `_require_restorable()` (no TTL) gates `rollback_review`.
+- `review_page_data` returns `expired: true` with `choices: []` instead of
+  raising, so the undo stays reachable after the window closes.
+- Session binding, token rotation, hash checks and replay protection are
+  unchanged; only the clock-based gate moved.
+
+## Export safety covers column labels
+
+`spreadsheet_formula_columns` screens each column *name* with
+`is_formula_risk` as well as its values: a header is written into the same
+sheet as the data, so `=cmd` as a column name executes exactly like `=cmd` in
+a cell. It also compares categorical columns as plain objects, which
+`.map(...).any()` does not support directly.
+
+`load_dataset` rejects numpy arrays as nested values. Parquet list columns
+arrive as `ndarray` rather than `list`, so a type-only check let them through
+and CSV export wrote the unrecoverable string `[1 2]`.
+
+`evaluate_missing` keeps `checked_rows = valid_rows + invalid_rows`. With
+optional values a null is no longer counted as both "checked"/"conforming"
+and "missing"; with required values nulls and declared placeholders are
+counted as violations.

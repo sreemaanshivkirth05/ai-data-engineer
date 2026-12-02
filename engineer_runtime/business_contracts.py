@@ -168,9 +168,13 @@ def evaluate_missing(frame, column="", placeholders_json="", required=False):
         if required and (is_null or is_placeholder):
             if len(invalid) < 5:
                 invalid.append(row)
-        else:
+        elif not is_null:
             valid += 1
-    return _result("missing-v1", "Missing-value policy check", column, len(series), valid, nulls, invalid,
+    # Keep checked = valid + invalid. When values are optional, a null is not
+    # something this rule checked, so counting it as both "checked" and
+    # "conforming" alongside "missing" made the four numbers contradict.
+    checked = len(series) if required else len(series) - nulls
+    return _result("missing-v1", "Missing-value policy check", column, checked, valid, nulls, invalid,
                    detail="Required values" if required else "Missing values permitted",
                    candidate_rows=placeholders, placeholder_rows=placeholders,
                    undeclared_blank_rows=blanks, required=bool(required),

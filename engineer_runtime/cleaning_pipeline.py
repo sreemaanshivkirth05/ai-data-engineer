@@ -187,12 +187,20 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
 
     # Deterministically identify review-only text whitespace issues even when
     # the LLM planner overlooks them. No automatic execution is granted.
-    from engineer_runtime.review_approvals import propose_whitespace_rules, propose_contract_corrections, review_enabled
-    whitespace_suggestions = [step for step in propose_whitespace_rules(working_df)
+    from engineer_runtime.review_approvals import survey_whitespace_rules, survey_contract_corrections, review_enabled
+    whitespace_survey = survey_whitespace_rules(working_df)
+    whitespace_suggestions = [step for step in whitespace_survey["rules"]
                               if step['column'] not in contract_columns]
+    declined_corrections = [item for item in whitespace_survey["declined"]
+                            if item['column'] not in contract_columns]
     if not review_enabled():
         whitespace_suggestions = []
-    contract_suggestions = propose_contract_corrections(working_df, business_contracts, date_contract, contract_results)
+        declined_corrections = []
+    contract_survey = survey_contract_corrections(working_df, business_contracts, date_contract, contract_results)
+    contract_suggestions = contract_survey["suggestions"]
+    # A correction the engine refused to offer is withheld work, not absence of
+    # work: report it so "no eligible corrections" never stands in for "blocked".
+    declined_corrections = (declined_corrections + contract_survey["declined"])[:20]
     reviewable_suggestions = whitespace_suggestions + contract_suggestions
     plan.setdefault("cleaning_steps", []).extend(reviewable_suggestions)
     # Declared source checks are read-only: even policy-safe casts must not
@@ -298,6 +306,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "quality_assessed": False,
         "quality_rating": None,
         "review_executable": False,
+        "declined_corrections": len(declined_corrections),
     }
 
     # ── Return full result dict ──────────────────────────────────
@@ -329,6 +338,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "spreadsheet_risk_detected": bool(risky_columns),
         "cleaning_preview":        cleaning_preview,
         "reviewable_suggestions": reviewable_suggestions,
+        "declined_corrections":    declined_corrections,
         "resource_usage": resource_usage,
         "cleaning_validation":     validation,
         "cleaning_audit":          audit,

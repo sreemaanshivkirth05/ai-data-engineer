@@ -13,6 +13,7 @@ import {
 import { Dropzone } from "@/components/ui/Dropzone";
 import { TrustLedger } from "@/components/cleaner/TrustLedger";
 import { ReviewPanel } from "@/components/cleaner/ReviewPanel";
+import { WithheldPanel } from "@/components/cleaner/WithheldPanel";
 import { fmtInt, fmtPct, humanize } from "@/lib/format";
 
 const DATE_FORMATS = ["YYYY-MM-DD", "MM/DD/YYYY", "DD/MM/YYYY", "YYYY/MM/DD"];
@@ -148,6 +149,7 @@ function Results({ r }: { r: CleanResult }) {
   const ui = r.cleaning_ui;
   const contracts = contractRows(r);
   const issueCols = r.quality_diagnostics.columns.filter(c => c.issues.length || c.protected);
+  const withheld = r.declined_corrections ?? ui.declined_corrections ?? [];
   return (
     <div className="space-y-5">
       <TrustLedger run={ui} />
@@ -163,6 +165,10 @@ function Results({ r }: { r: CleanResult }) {
         <Stat label="Held for review" value={fmtInt(ui.review_required_steps)} tone={ui.review_required_steps ? "warn" : undefined} />
         <Stat label="Source findings" value={fmtInt(ui.source_issue_count)} />
         <Stat label="Failed steps" value={fmtInt(ui.failed_steps)} tone={ui.failed_steps ? "bad" : undefined} />
+        {withheld.length > 0 && (
+          <Stat label="Found but not offered" value={fmtInt(withheld.reduce((n, d) => n + (d.candidate_cells ?? 0), 0))}
+            tone="warn" hint={`across ${withheld.length} rule(s)`} />
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => { window.location.href = r.download_url; }}><Download className="size-4" /> Download validated output</Button>
@@ -173,7 +179,7 @@ function Results({ r }: { r: CleanResult }) {
       <Tabs defaultValue={ui.can_approve ? "review" : "findings"}>
         <TabsList aria-label="Cleaning result sections">
           {ui.can_approve && <TabsTrigger value="review">Review &amp; approve</TabsTrigger>}
-          <TabsTrigger value="findings">Findings</TabsTrigger>
+          <TabsTrigger value="findings">Findings{withheld.length > 0 && <span className="num ml-1 text-2xs text-warn">{withheld.length}</span>}</TabsTrigger>
           <TabsTrigger value="decisions">Decisions <span className="num ml-1 text-2xs text-muted">{r.cleaning_preview.reviews.length}</span></TabsTrigger>
           <TabsTrigger value="preview">Before &amp; after</TabsTrigger>
           <TabsTrigger value="audit">Validation &amp; audit</TabsTrigger>
@@ -182,6 +188,7 @@ function Results({ r }: { r: CleanResult }) {
         {ui.can_approve && <TabsContent value="review">{ui.run_id && <ReviewPanel runId={ui.run_id} />}</TabsContent>}
 
         <TabsContent value="findings" className="space-y-5">
+          <WithheldPanel items={withheld} />
           {contracts.length > 0 && (
             <Panel>
               <PanelHeader title="Contract checks" description="Your explicit rules, checked against every populated value. Nothing was changed." />

@@ -83,6 +83,18 @@ def _flatten_json_records(obj: Any) -> Tuple[pd.DataFrame, Dict[str, Any], List[
     raise ValueError("Could not parse JSON into a tabular structure.")
 
 
+def _is_nested_value(value) -> bool:
+    """Detect container cells that cannot survive a flat export.
+
+    Parquet list columns arrive as numpy arrays rather than Python lists, so a
+    type-only check against list/dict/tuple/set lets them through and they are
+    later written to CSV as an unrecoverable repr such as "[1 2]".
+    """
+    if isinstance(value, (list, dict, tuple, set)):
+        return True
+    return hasattr(value, "__len__") and not isinstance(value, (str, bytes, bytearray))
+
+
 def _check_column_labels(labels) -> None:
     if not labels:
         raise ValueError("Dataset must contain a header row.")
@@ -340,7 +352,7 @@ def load_dataset(path: str, text_encoding: str = "utf-8-sig", budget=None) -> Da
     for column in df.columns:
         series = df[column]
         if pd.api.types.is_object_dtype(series):
-            if series.map(lambda value: isinstance(value, (list, dict, tuple, set))).any():
+            if series.map(_is_nested_value).any():
                 raise ValueError(
                     f"Nested objects or arrays in column '{column}' are not supported; "
                     "flatten source records explicitly before importing."

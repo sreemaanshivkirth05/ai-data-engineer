@@ -62,6 +62,7 @@ export type CleaningRunStatus = {
   review_required_steps: number; reviewable_steps?: number;
   approved_steps?: number; approved_cells?: number; policy_version?: string;
   can_rollback?: boolean; rolled_back?: boolean;
+  declined_corrections?: DeclinedCorrection[];
   planner_status?: string | null; resource_usage?: Record<string, unknown> | null;
   business_contracts?: ContractResult[];
   failed_steps: number; changes_applied: boolean;
@@ -130,6 +131,7 @@ export type CleanResult = {
     validation_checks: string[];
   };
   cleaning_ui: CleaningRunStatus;
+  declined_corrections?: DeclinedCorrection[];
   business_contracts?: ContractResult[];
   date_contract?: ContractResult | null;
   dataset_profile_markdown?: string;
@@ -139,8 +141,13 @@ export type CleanResult = {
   dataset: PublicDataset | null;
 };
 
+/** A correction the engine deliberately did not offer, with a grounded count. */
+export type DeclinedCorrection = {
+  action: string; column: string; reason: string; candidate_cells: number | null;
+};
+
 export type ReviewChoice = {
-  column: string; fingerprint: string; candidate_cells: number;
+  column: string; action: string; fingerprint: string; candidate_cells: number;
   examples?: Array<{ row: number; before: string; after: string }>;
 };
 export type ContractResult = {
@@ -151,7 +158,7 @@ export type ContractResult = {
 };
 export type ReviewData = {
   run_id: string; token: string; choices: ReviewChoice[];
-  can_rollback?: boolean; rolled_back?: boolean;
+  can_rollback?: boolean; rolled_back?: boolean; expired?: boolean;
   approved_steps: number; approved_cells: number; policy_version: string;
   events: Array<{ at: string; actor: string; changed_cells: number; fingerprint: string; policy_version: string }>;
 };
