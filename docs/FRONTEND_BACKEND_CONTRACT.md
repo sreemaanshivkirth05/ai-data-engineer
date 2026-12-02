@@ -266,3 +266,22 @@ and CSV export wrote the unrecoverable string `[1 2]`.
 optional values a null is no longer counted as both "checked"/"conforming"
 and "missing"; with required values nulls and declared placeholders are
 counted as violations.
+
+## Queued job liveness
+
+`CLEANER_JOB_TIMEOUT_SECONDS` is a **lease**, not a total runtime budget.
+`checkpoint()` renews the deadline on every heartbeat, so expiry means "this
+worker stopped reporting" and `claim()`'s reclaim path retries it as
+documented. Previously the deadline was fixed at claim time, so a healthy
+scan that simply ran longer than the timeout was failed by its own worker and
+the `attempt` retry never engaged.
+
+`claim()` allows one running scan across all workers, so a worker that dies
+inside its own failure handler strands every queued job until the lease
+expires. Terminal states are now recorded through `_finish_safely()`, which
+retries on `sqlite3.Error` and then leaves the job to lease expiry instead of
+taking the process down; the worker loop also survives a poisoned job.
+
+`cancel()` returns `None` for a job that already finished, so the route
+answers 409 rather than redirecting and reporting a cancellation that did
+not happen.
