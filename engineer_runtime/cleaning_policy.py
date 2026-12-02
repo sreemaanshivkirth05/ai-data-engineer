@@ -163,5 +163,11 @@ def assess_step(df, step):
             if set(column_tokens(column)) & CATEGORICAL_FIELD_TOKENS:
                 return False, "Categorical or code-like field requires an explicit numeric contract"
             return _safe_numeric_cast(series)
+        target = str(params.get("target_type", "")).strip().lower()
+        if target == "datetime":
+            return False, ("Date conversion needs an explicit source format and timezone, "
+                           "so it is never automatic")
+        if target == "string":
+            return False, "Converting values to text can hide their type, so it needs review"
         return False, "Only exact numeric casts can run automatically"
     return False, "Action requires review"

@@ -99,13 +99,29 @@ def _check_column_labels(labels) -> None:
     if not labels:
         raise ValueError("Dataset must contain a header row.")
     text_labels = [str(x) for x in labels]
-    if any(x.strip() == "" or x.lower().startswith("unnamed:") for x in text_labels):
-        raise ValueError("Dataset contains an empty or unnamed column label.")
+    blank = [str(i + 1) for i, x in enumerate(text_labels)
+             if x.strip() == "" or x.lower().startswith("unnamed:")]
+    if blank:
+        raise ValueError(
+            "Dataset contains an empty or unnamed column label at position "
+            + ", ".join(blank)
+            + ". Give the column a name, or drop it — pandas writes this when a "
+              "DataFrame is saved with to_csv() without index=False."
+        )
     # Avoid ambiguity in case-insensitive consumers or names differing only
     # by whitespace while retaining the original header spelling.
     normalized = [x.strip().casefold() for x in text_labels]
     if len(set(normalized)) != len(normalized):
-        raise ValueError("Duplicate column labels require explicit resolution (including case variants).")
+        seen, repeated = set(), []
+        for label in normalized:
+            if label in seen and label not in repeated:
+                repeated.append(label)
+            seen.add(label)
+        raise ValueError(
+            "Duplicate column labels require explicit resolution (including case "
+            "variants): " + ", ".join(repeated[:5])
+            + ". Rename each to a distinct name before importing."
+        )
 
 
 _NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")

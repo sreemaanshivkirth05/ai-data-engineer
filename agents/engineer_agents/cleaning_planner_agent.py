@@ -30,6 +30,24 @@ def _is_protected_id_column(col_name, semantic_type, unique_ratio=0):
     return is_identifier(col_name) or semantic_type == "id"
 
 
+def _is_row_index(dataset_profile, column):
+    """A whole-number column with one distinct value per row counts positions.
+
+    Clipping or rescaling a position counter is meaningless, so such a
+    suggestion is dropped rather than shown as deferred work.
+    """
+    profile_list = ((dataset_profile or {}).get("columns")
+                    or (dataset_profile or {}).get("column_profiles") or [])
+    for profile in profile_list:
+        if str(profile.get("name")) != str(column):
+            continue
+        if not str(profile.get("dtype", "")).startswith(("int", "Int")):
+            return False
+        rows = int(dataset_profile.get("row_count") or 0)
+        return rows > 1 and int(profile.get("unique_count") or 0) >= rows
+    return False
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -200,6 +218,8 @@ class CleaningPlannerAgent:
                     or len(json.dumps(item["parameters"], allow_nan=False)) > 2048
                     or not short_text(item["reason"])):
                 raise ValueError("Invalid planner step")
+            if item["action"] == "clip_outliers" and _is_row_index(dataset_profile, item["column"]):
+                continue
             if item["action"] == "cast_type":
                 if (set(item["parameters"]) != {"target_type"}
                         or item["parameters"]["target_type"] not in ("number", "datetime", "string")):

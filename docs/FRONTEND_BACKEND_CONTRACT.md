@@ -314,3 +314,38 @@ to eight distinct column names" rather than leaking a parser error to the user.
 
 `sensitive_data` documents its text-only boundary; see the module docstring
 for why it is not widened to numeric cells.
+
+## Findings, steps and the automatic-cast path
+
+**Issues and steps are different quantities.** `cleaning_plan.issues` is what
+the planner observed; `cleaning_plan.cleaning_steps` is what it proposed.
+A step can exist with no matching observation, and one observation can
+produce several steps, so the two counts are not expected to agree. They are
+now labelled so the UI does not invite the comparison.
+
+**Refusal reasons name their own cause.** `cast_type` with `target_type`
+`datetime` or `string` previously reported "Only exact numeric casts can run
+automatically", which reads as a numeric failure for a date conversion. Each
+target now states its own reason.
+
+**One numeric role, one label.** `metric` and `numeric` are handled
+identically everywhere, so `diagnose_column` presents both as `numeric`;
+`semantic_evidence` still carries the distinction.
+
+**Row counters are not clipped.** A whole-number column with one distinct
+value per row counts positions, so a model-proposed `clip_outliers` on it is
+dropped rather than shown as deferred work.
+
+**Rejections name what to fix.** An unnamed column reports its position and
+the usual cause (`to_csv()` without `index=False`); duplicate labels name the
+repeated ones.
+
+**The automatic-cast path rarely fires, by construction.** `load_dataset`
+either parses a numeric column into a numeric dtype, leaving nothing to
+convert, or pins it to text precisely because its values are noncanonical,
+which `assess_step` then refuses. Real exports therefore report zero
+converted cells, and `cleaner_benchmark`'s edit count comes from the
+*approval* path, not from `safe-cast-v1`. This is the conservative behaviour
+the design intends, but it means automatic conversion has almost no live
+coverage; `tests/test_cleaner_report_clarity.py` pins both sides so a change
+to either is deliberate.

@@ -23,7 +23,10 @@ def diagnose_column(name, series):
     result = {
         "column": str(name),
         "physical_type": str(series.dtype),
-        "semantic_hint": "identifier" if role == "id" else role,
+        # "metric" and "numeric" are the same role with two internal names and
+        # are handled identically everywhere; showing both reads as a
+        # distinction the engine does not actually make.
+        "semantic_hint": {"id": "identifier", "metric": "numeric"}.get(role, role),
         "semantic_confidence": classification["semantic_confidence"],
         "semantic_evidence": classification["semantic_evidence"],
         "protected": classification["protected"],

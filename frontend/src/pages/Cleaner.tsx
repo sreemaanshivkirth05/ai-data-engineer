@@ -162,8 +162,9 @@ function Results({ r }: { r: CleanResult }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Steps applied" value={fmtInt(ui.applied_steps)} />
         <Stat label="Cells converted" value={fmtInt(ui.converted_cells ?? 0)} />
-        <Stat label="Held for review" value={fmtInt(ui.review_required_steps)} tone={ui.review_required_steps ? "warn" : undefined} />
-        <Stat label="Source findings" value={fmtInt(ui.source_issue_count)} />
+        <Stat label="Steps held for review" value={fmtInt(ui.review_required_steps)} hint="proposed steps, not findings"
+          tone={ui.review_required_steps ? "warn" : undefined} />
+        <Stat label="Source findings" value={fmtInt(ui.source_issue_count)} hint="columns with observed issues" />
         <Stat label="Failed steps" value={fmtInt(ui.failed_steps)} tone={ui.failed_steps ? "bad" : undefined} />
         {withheld.length > 0 && (
           <Stat label="Found but not offered" value={fmtInt(withheld.reduce((n, d) => n + (d.candidate_cells ?? 0), 0))}
@@ -224,7 +225,7 @@ function Results({ r }: { r: CleanResult }) {
         <TabsContent value="decisions" className="space-y-5">
           <Panel>
             <PanelHeader title="Every proposed step and what happened to it"
-              description="A deferred step never ran. Impact estimates are read-only counts, not promised results." />
+              description="One row per proposed step. This is the count behind “Held for review”, and it does not match the planner's observations below — a step can exist without a matching observation, and one observation can produce several steps." />
             <PanelBody>
               <DataTable maxHeight="520px" columns={[
                 { key: "action", label: "Action", render: x => humanize(String(x.action)) },
@@ -237,7 +238,8 @@ function Results({ r }: { r: CleanResult }) {
           </Panel>
           {r.cleaning_plan.issues.length > 0 && (
             <Panel>
-              <PanelHeader title="Planner observations" description="Suggestions from the planner. They are not checks the validator ran." />
+              <PanelHeader title="Planner observations"
+                description="What the planner noticed, not what it proposed to do. These are not validator checks, and the count is independent of the step count above." />
               <PanelBody>
                 <DataTable columns={[
                   { key: "column", label: "Column" }, { key: "issue_type", label: "Issue", render: x => humanize(String(x.issue_type)) },
