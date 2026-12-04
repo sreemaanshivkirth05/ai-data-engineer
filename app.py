@@ -19,7 +19,10 @@ from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
-from engineer_runtime.studio_access import StudioAccessMiddleware, accounts, access_summary, approval_permitted
+from engineer_runtime import auth_routes
+from engineer_runtime.studio_access import (
+    StudioAccessMiddleware, accounts, access_summary, approval_permitted, actor,
+)
 
 from analyst_runtime.agentic_analysis_runtime import run_agentic_analysis_pipeline
 from engineer_runtime.cleaning_pipeline import run_cleaning_pipeline
@@ -31,20 +34,22 @@ from orchestrator import run_full_pipeline
 # ======================================================
 
 app = FastAPI()
-if os.getenv('ENVIRONMENT', '').lower() == 'production' and not accounts():
-    raise RuntimeError('CLEANER_AUTH_ACCOUNTS must be configured for production')
-app.add_middleware(StudioAccessMiddleware)
 if os.getenv("ENVIRONMENT", "").lower() == "production" and not os.getenv("SESSION_SECRET_KEY"):
     raise RuntimeError("SESSION_SECRET_KEY must be configured for production")
+app.add_middleware(StudioAccessMiddleware)
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.getenv("SESSION_SECRET_KEY") or secrets.token_urlsafe(48),
     same_site="lax",
     https_only=os.getenv("ENVIRONMENT", "").lower() == "production",
+    max_age=int(os.getenv("SESSION_MAX_AGE_SECONDS", str(14 * 24 * 3600))),
 )
 
 templates = Jinja2Templates(directory="templates")
 templates.env.globals["studio_access"] = access_summary
+
+auth_routes.attach_templates(templates)
+app.include_router(auth_routes.router)
 
 os.makedirs("outputs", exist_ok=True)
 os.makedirs("datasets", exist_ok=True)
@@ -98,9 +103,19 @@ EMPTY_SESSION_STATE = {
 # ======================================================
 
 def ensure_session_id(request: Request) -> str:
+    """The key under which this requester's saved state lives.
+
+    For a signed-in account the key is the account, not the browser, so a
+    person who signs in on a second device finds their own datasets and runs
+    rather than an empty studio. Anonymous local use keeps a per-cookie id.
+
+    The prefix keeps the two namespaces apart: no random cookie id can be
+    made to collide with an account's key.
     """
-    Create or return a stable session id stored in the signed session cookie.
-    """
+    current = actor()
+    if current and current.get("user_id"):
+        return "u-" + str(current["user_id"])
+
     session_id = request.session.get("session_id")
     if not session_id:
         session_id = str(uuid.uuid4())
