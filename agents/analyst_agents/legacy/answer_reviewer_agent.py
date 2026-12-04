@@ -1,6 +1,6 @@
 from typing import Any, Dict, Optional
 
-from llm import get_client
+from llm import optional_client
 
 
 class AnswerReviewerAgent:
@@ -10,7 +10,7 @@ class AnswerReviewerAgent:
     """
 
     def __init__(self, model: Optional[str] = None):
-        self.llm = get_client(model=model)
+        self.llm = optional_client(model=model)
 
     def run(
         self,
@@ -69,6 +69,20 @@ Return JSON exactly like:
   "recommended_fix": "short fix or empty string"
 }}
 """.strip()
+
+        if self.llm is None:
+            # This agent only second-guesses an answer the deterministic
+            # pipeline already produced. With no model there is no second
+            # opinion to offer, and saying "accepted" without one would be a
+            # claim nobody checked.
+            return {
+                "is_aligned": True,
+                "confidence": 0.0,
+                "should_accept": True,
+                "review_summary": "Not reviewed: no model is configured for this Studio.",
+                "issues": [],
+                "recommended_fix": "",
+            }
 
         try:
             raw = self.llm.generate(prompt)

@@ -279,3 +279,52 @@ export type ApprovalResult = {
 // Answers are collected per decision id and posted back so the engine can
 // build a rule it is able to check.
 export type AnswerMap = Record<string, Record<string, unknown>>;
+
+// ---------------------------------------------------------------------------
+// Analysis as a conversation.
+// Every number in `answer` was computed by the engine; nothing in the prose
+// is written from the question.
+export type AnswerChartSpec = {
+  type: "bar" | "line";
+  title: string;
+  x_label: string | null;
+  y_label: string;
+  points: { x: string; y: number | null }[];
+};
+
+export type QuerySpec = {
+  operation: string;
+  metric: string | null;
+  aggregation: string;
+  group_by: string | null;
+  time_column: string | null;
+  granularity: string;
+  filters: { column: string; op: string; value: unknown }[];
+  limit: number;
+  sort: string;
+};
+
+export type AnalysisTurn = {
+  question: string;
+  answer: string;
+  caveats: string[];
+  chart: AnswerChartSpec | null;
+  table: { key: string; value: number | null }[];
+  spec: QuerySpec;
+  // "model" when a model read the question, "rules" when it was read
+  // literally, "previous" when it inherited the question before it.
+  planned_by: "model" | "rules" | "previous";
+  follow_ups: string[];
+  rows_considered: number;
+  value: number | null;
+  value_label: string | null;
+  groups_total: number | null;
+  asked_at?: string;
+  dataset_name?: string | null;
+};
+
+export type AnalysisThread = {
+  turns: AnalysisTurn[];
+  dataset: { name: string | null; format: string | null; size_kb: number | null } | null;
+  model: string;
+};

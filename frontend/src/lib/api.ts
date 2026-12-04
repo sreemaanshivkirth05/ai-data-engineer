@@ -1,5 +1,5 @@
 import type {
-  AnalysisReport, ApprovalResult, ArchitectResult, CleanResult, CleaningRunStatus, JobsResponse,
+  AnalysisReport, AnalysisThread, AnalysisTurn, ApprovalResult, ArchitectResult, CleanResult, CleaningRunStatus, JobsResponse,
   PlanResponse, PlanState, PublicDataset, ReportsResponse, ReviewData, StudioOverview
 } from "./types";
 
@@ -88,5 +88,15 @@ export const api = {
   approveJob: (id: string, form: FormData) =>
     post<{ status: string }>(`/api/studio/jobs/${encodeURIComponent(id)}/approve`, form),
   analyze: (form: FormData, signal?: AbortSignal) => post<AnalysisReport>("/analyze", form, signal),
+
+  // Analysis as a conversation: one thread per account.
+  analysisThread: (signal?: AbortSignal) =>
+    request<AnalysisThread>("/api/studio/analysis", { signal }),
+  ask: (question: string, signal?: AbortSignal) => {
+    const form = new FormData();
+    form.set("question", question);
+    return post<{ turn: AnalysisTurn; turns: AnalysisTurn[] }>("/api/studio/analysis", form, signal);
+  },
+  resetThread: () => post<{ turns: AnalysisTurn[] }>("/api/studio/analysis/reset"),
   design: (form: FormData, signal?: AbortSignal) => post<ArchitectResult>("/api/studio/design", form, signal)
 };

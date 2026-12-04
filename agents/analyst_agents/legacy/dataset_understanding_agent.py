@@ -1,6 +1,6 @@
 import json
 import pandas as pd
-from llm import get_client
+from llm import optional_client
 
 
 class DatasetUnderstandingAgent:
@@ -17,7 +17,7 @@ class DatasetUnderstandingAgent:
     """
 
     def __init__(self):
-        self.llm = get_client()
+        self.llm = optional_client()
 
     def run(self, df):
         """
@@ -38,6 +38,9 @@ class DatasetUnderstandingAgent:
         # Build compact schema for LLM
         schema = self._build_compact_schema(df)
         prompt = self._build_prompt(schema)
+
+        if self.llm is None:
+            return self._basic_context(df, schema)
 
         try:
             response = self.llm.generate(prompt)

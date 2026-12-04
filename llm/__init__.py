@@ -71,5 +71,26 @@ def get_client(model=None) -> LLMClient:
     )
 
 
-__all__ = ["LLMClient", "NoModelConfigured", "get_client",
+def optional_client(model=None):
+    """The configured client, or None when there is no model to use.
+
+    For callers that have a real answer without one. Several analyst agents
+    use the model to sharpen a choice they can already make from the column
+    profiles — picking which columns a question is about, guessing a target.
+    Their own code says so: each catches a provider failure and carries on.
+
+    Constructing the client in __init__ turned "no model configured" into a
+    crash before any of that fallback could run, which made the whole of
+    Analysis unusable without a key rather than merely less sharp.
+
+    Returns None only for a deliberate no-model setting. A misconfigured
+    provider still raises, because that is a mistake to fix, not a choice.
+    """
+    try:
+        return get_client(model=model)
+    except NoModelConfigured:
+        return None
+
+
+__all__ = ["LLMClient", "NoModelConfigured", "get_client", "optional_client",
            "provider_name", "DEFAULT_PROVIDER", "CHAT_PROVIDERS"]

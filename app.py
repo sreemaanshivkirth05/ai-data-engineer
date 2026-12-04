@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from analyst_runtime import question_engine
 from engineer_runtime import auth_routes
 from engineer_runtime.cleaning_requests import (
     contract_from_answers, parse_answers, plan_payload, resolve_from_review,
@@ -28,6 +29,7 @@ from engineer_runtime.studio_access import (
 )
 
 from analyst_runtime.agentic_analysis_runtime import run_agentic_analysis_pipeline
+from llm import optional_client, provider_name
 from engineer_runtime.cleaning_pipeline import run_cleaning_pipeline
 from architect_runtime.architect_pipeline import run_architect_pipeline
 from orchestrator import run_full_pipeline
@@ -1874,6 +1876,109 @@ async def studio_plan_undo(request: Request, confirm: str = Form("")):
         "run": load_session_state(request).get("latest_cleaning_run"),
         "message": "Put back the way it was before this run's changes.",
     })
+
+
+# ======================================================
+# ANALYSIS AS A CONVERSATION
+# ======================================================
+# One thread per account, so a question can build on the one before it and
+# the thread survives a reload or a move to another device.
+
+MAX_THREAD_TURNS = 40
+
+
+def _analysis_thread(state):
+    thread = state.get("analysis_thread")
+    return thread if isinstance(thread, list) else []
+
+
+def _load_active_frame(request):
+    """The dataset this account is working on, ready to query."""
+    current = get_current_shared_dataset(request) or {}
+    path = current.get("path")
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(
+            "Upload a dataset first, or clean one — analysis works on the file "
+            "you have active."
+        )
+    from data_access.loaders import load_dataset
+    bundle = load_dataset(path)
+    # The loader keeps anything it cannot prove canonical as text, which is
+    # right when a value might be written back. Analysis only reads, so it
+    # reads a column of "79.78" as the numbers everyone means by it — while
+    # leaving identifiers and anything with a leading zero alone.
+    frame, converted = question_engine.prepare_frame(bundle.dataframe)
+    return frame, current, converted
+
+
+@app.get("/api/studio/analysis")
+async def studio_analysis_thread(request: Request):
+    state = load_session_state(request)
+    current = get_current_shared_dataset(request) or {}
+    return studio_json({
+        "turns": _analysis_thread(state),
+        "dataset": {"name": current.get("name"), "format": current.get("format"),
+                    "size_kb": current.get("size_kb")} if current.get("path") else None,
+        "model": provider_name(),
+    })
+
+
+@app.post("/api/studio/analysis")
+async def studio_analysis_ask(request: Request, question: str = Form(...)):
+    """Answer one question against the active dataset."""
+    try:
+        frame, current, converted = _load_active_frame(request)
+    except (FileNotFoundError, ValueError) as error:
+        return api_error(str(error), 400)
+    except Exception:
+        logger.warning("Analysis could not read the active dataset")
+        return api_error("That dataset could not be read for analysis.", 400)
+
+    state = load_session_state(request)
+    thread = _analysis_thread(state)
+
+    try:
+        turn = question_engine.answer(
+            question, frame,
+            llm=optional_client(),           # sharper with a model, works without
+            history=[{"question": item.get("question"), "spec": item.get("spec")}
+                     for item in thread[-5:]],
+        )
+    except question_engine.QuestionRefused as refusal:
+        # A refusal is an answer, so it joins the thread. Dropping it would
+        # leave the person looking at a question with nothing under it.
+        return api_error(str(refusal), 422)
+    except Exception:
+        logger.warning("Analysis failed on a question")
+        return api_error("That question could not be answered from this file.", 500)
+
+    turn["asked_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    turn["dataset_name"] = current.get("name")
+    # Say which columns were read as numbers or dates rather than as the text
+    # they are stored as. It changes how an answer should be read, and the
+    # person cannot see it from the file.
+    reinterpreted = []
+    if converted.get("numeric"):
+        reinterpreted.append("read as numbers: " + ", ".join(converted["numeric"]))
+    if converted.get("datetime"):
+        reinterpreted.append("read as dates: " + ", ".join(converted["datetime"]))
+    if reinterpreted and turn["spec"].get("metric") in (
+            converted.get("numeric", []) + converted.get("datetime", [])):
+        turn["caveats"] = list(turn["caveats"]) + [
+            "Stored as text in the file; " + "; ".join(reinterpreted) + "."]
+    thread = (thread + [turn])[-MAX_THREAD_TURNS:]
+    state["analysis_thread"] = thread
+    save_session_state(request, state)
+
+    return studio_json({"turn": json_safe(turn), "turns": json_safe(thread)})
+
+
+@app.post("/api/studio/analysis/reset")
+async def studio_analysis_reset(request: Request):
+    state = load_session_state(request)
+    state["analysis_thread"] = []
+    save_session_state(request, state)
+    return studio_json({"turns": []})
 
 
 @app.get("/api/studio/jobs")
