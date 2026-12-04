@@ -328,3 +328,49 @@ export type AnalysisThread = {
   dataset: { name: string | null; format: string | null; size_kb: number | null } | null;
   model: string;
 };
+
+// ---------------------------------------------------------------------------
+// Architecture as a dialogue.
+export type DesignQuestion = {
+  key: string; question: string; why: string; options: string[];
+};
+
+export type DesignComponent = {
+  step: string; tool: string; does: string; why: string; alternatives: string[];
+};
+
+export type CostLine = { item: string; monthly: number; basis: string };
+
+export type DesignCost = {
+  lines: CostLine[];
+  total_month: number;
+  yearly: number;
+  assumptions: string[];
+  note: string;
+  verdict: string | null;
+};
+
+export type DesignBrief = {
+  sources?: string[]; destinations?: string[]; notes?: string[];
+  cloud?: string; freshness?: string; data_gb?: number;
+  budget_month?: number; team?: string; row_count?: number;
+};
+
+export type DesignProposal = {
+  shape: string; shape_name: string; fits: string; idea: string;
+  because: string[];
+  components: DesignComponent[];
+  diagram: string;
+  cost: DesignCost;
+  still_open: DesignQuestion[];
+  readiness: { answered: number; total: number; enough_to_propose: boolean };
+  brief: DesignBrief;
+};
+
+export type DesignState = {
+  brief: DesignBrief;
+  questions: DesignQuestion[];
+  readiness: { answered: number; total: number; enough_to_propose: boolean };
+  proposal: DesignProposal | null;
+  turns: { said: string; at: string }[];
+};

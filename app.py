@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
+from architect_runtime import design_dialogue
 from engineer_runtime import auth_routes
 from engineer_runtime.cleaning_requests import (
     contract_from_answers, parse_answers, plan_payload, resolve_from_review,
@@ -1979,6 +1980,95 @@ async def studio_analysis_reset(request: Request):
     state["analysis_thread"] = []
     save_session_state(request, state)
     return studio_json({"turns": []})
+
+
+# ======================================================
+# ARCHITECTURE AS A DIALOGUE
+# ======================================================
+# Describe the idea, it asks what would actually change the design, proposes
+# something with the bill worked out, and revises when you push back.
+
+
+@app.get("/api/studio/design")
+async def studio_design_state(request: Request):
+    state = load_session_state(request)
+    brief = state.get("design_brief") or {}
+    return studio_json(json_safe({
+        "brief": brief,
+        "questions": design_dialogue.open_questions(brief),
+        "readiness": design_dialogue.readiness(brief),
+        "proposal": design_dialogue.propose(brief)
+        if design_dialogue.readiness(brief)["enough_to_propose"] else None,
+        "turns": state.get("design_turns") or [],
+    }))
+
+
+@app.post("/api/studio/design/describe")
+async def studio_design_describe(request: Request, text: str = Form("")):
+    """Add what the person just said, and answer with the design so far."""
+    said = str(text or "").strip()
+    if not said:
+        return api_error("Say something about what you are trying to build.", 400)
+    if len(said) > 4000:
+        return api_error("That is longer than this can take in one go.", 400)
+
+    state = load_session_state(request)
+    brief = design_dialogue.read_brief(said, state.get("design_brief") or {})
+    turns = (state.get("design_turns") or []) + [
+        {"said": said, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}]
+
+    state["design_brief"] = brief
+    state["design_turns"] = turns[-30:]
+    save_session_state(request, state)
+
+    ready = design_dialogue.readiness(brief)
+    return studio_json(json_safe({
+        "brief": brief,
+        "questions": design_dialogue.open_questions(brief),
+        "readiness": ready,
+        "proposal": design_dialogue.propose(brief) if ready["enough_to_propose"] else None,
+        "turns": state["design_turns"],
+    }))
+
+
+@app.post("/api/studio/design/answer")
+async def studio_design_answer(request: Request,
+                               key: str = Form(...), value: str = Form(...)):
+    """Answer one of the questions it asked, by picking an option."""
+    known = {item["key"] for item in design_dialogue.QUESTIONS}
+    if key not in known:
+        return api_error("That is not one of the questions.", 400)
+
+    state = load_session_state(request)
+    # The answer is read the same way free text is, so a picked option and a
+    # typed sentence end up as the same kind of fact.
+    brief = design_dialogue.read_brief(str(value)[:500], state.get("design_brief") or {})
+    if not brief.get(key):
+        # The option did not contain anything the reader recognizes — record
+        # it literally rather than asking the same question forever.
+        brief[key] = str(value)[:200]
+    state["design_brief"] = brief
+    save_session_state(request, state)
+
+    ready = design_dialogue.readiness(brief)
+    return studio_json(json_safe({
+        "brief": brief,
+        "questions": design_dialogue.open_questions(brief),
+        "readiness": ready,
+        "proposal": design_dialogue.propose(brief) if ready["enough_to_propose"] else None,
+        "turns": state.get("design_turns") or [],
+    }))
+
+
+@app.post("/api/studio/design/reset")
+async def studio_design_reset(request: Request):
+    state = load_session_state(request)
+    state["design_brief"] = {}
+    state["design_turns"] = []
+    save_session_state(request, state)
+    return studio_json({"brief": {}, "questions": design_dialogue.open_questions({}),
+                        "readiness": design_dialogue.readiness({}),
+                        "proposal": None, "turns": []})
 
 
 @app.get("/api/studio/jobs")

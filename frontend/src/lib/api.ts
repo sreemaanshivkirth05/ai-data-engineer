@@ -1,6 +1,6 @@
 import type {
   AnalysisReport, AnalysisThread, AnalysisTurn, ApprovalResult, ArchitectResult, CleanResult, CleaningRunStatus, JobsResponse,
-  PlanResponse, PlanState, PublicDataset, ReportsResponse, ReviewData, StudioOverview
+  DesignState, PlanResponse, PlanState, PublicDataset, ReportsResponse, ReviewData, StudioOverview
 } from "./types";
 
 export class ApiError extends Error {
@@ -98,5 +98,20 @@ export const api = {
     return post<{ turn: AnalysisTurn; turns: AnalysisTurn[] }>("/api/studio/analysis", form, signal);
   },
   resetThread: () => post<{ turns: AnalysisTurn[] }>("/api/studio/analysis/reset"),
-  design: (form: FormData, signal?: AbortSignal) => post<ArchitectResult>("/api/studio/design", form, signal)
+  design: (form: FormData, signal?: AbortSignal) => post<ArchitectResult>("/api/studio/design", form, signal),
+
+  // Architecture as a dialogue: describe, answer, propose, revise.
+  designState: (signal?: AbortSignal) => request<DesignState>("/api/studio/design", { signal }),
+  describeDesign: (text: string) => {
+    const form = new FormData();
+    form.set("text", text);
+    return post<DesignState>("/api/studio/design/describe", form);
+  },
+  answerDesign: (key: string, value: string) => {
+    const form = new FormData();
+    form.set("key", key);
+    form.set("value", value);
+    return post<DesignState>("/api/studio/design/answer", form);
+  },
+  resetDesign: () => post<DesignState>("/api/studio/design/reset")
 };
