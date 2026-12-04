@@ -430,6 +430,10 @@ OFFERED = "offered"
 BLOCKED = "blocked"
 PROTECTED = "protected"
 EXCLUDED = "excluded"
+# You asked for it and the engine cannot do it. This is its own state because
+# filing it under "found, but you did not ask for it" is a lie, and the person
+# who asked would reasonably assume it had been handled.
+UNSUPPORTED = "unsupported"
 
 
 def _decision_id(column, issue_type):
@@ -467,14 +471,14 @@ def build_plan(diagnosis, intent, duplicate_rows=0, whitespace_counts=None):
 
     # Blocked first — they are the only ones that need something from the
     # person — then what will run, then what is merely available.
-    order = {BLOCKED: 0, READY: 1, OFFERED: 2, PROTECTED: 3, EXCLUDED: 4}
+    order = {UNSUPPORTED: 0, BLOCKED: 1, READY: 2, OFFERED: 3, PROTECTED: 4, EXCLUDED: 5}
     decisions.sort(key=lambda item: (order.get(item["state"], 9),
                                      -item["count"], item["column"] or ""))
 
     return {
         "decisions": decisions,
         "counts": {state: sum(1 for item in decisions if item["state"] == state)
-                   for state in (READY, OFFERED, BLOCKED, PROTECTED, EXCLUDED)},
+                   for state in (READY, OFFERED, BLOCKED, PROTECTED, EXCLUDED, UNSUPPORTED)},
         "unmatched": list(intent.get("unmatched", [])),
         "request": intent.get("request", ""),
         "asked_for_nothing": bool(intent.get("empty")),
@@ -484,9 +488,12 @@ def build_plan(diagnosis, intent, duplicate_rows=0, whitespace_counts=None):
 
 def _classify(described, column, role, protected, intent):
     """Decide which of the four states a finding is in, and say why."""
+    asked = (described["action"] is not None
+             and (described["action"] in intent.get("actions", set())
+                  or intent.get("wants_everything")))
     item = dict(described, id=_decision_id(column or "@rows", described["type"]),
                 column=column, role=role, selected=False, protected=protected,
-                reason=None)
+                asked=asked, reason=None)
 
     if protected:
         item.update(state=PROTECTED, selectable=False,
@@ -504,9 +511,6 @@ def _classify(described, column, role, protected, intent):
                     reason="Reported so it is not mistaken for clean. "
                            "The engine cannot fix this one.")
         return item
-
-    asked = (described["action"] in intent.get("actions", set())
-             or intent.get("wants_everything"))
 
     if described["needs_decision"]:
         item.update(state=BLOCKED if asked else OFFERED, selectable=True,

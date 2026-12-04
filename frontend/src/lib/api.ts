@@ -1,6 +1,6 @@
 import type {
-  AnalysisReport, ArchitectResult, CleanResult, CleaningRunStatus, JobsResponse, PublicDataset,
-  ReportsResponse, ReviewData, StudioOverview
+  AnalysisReport, ApprovalResult, ArchitectResult, CleanResult, CleaningRunStatus, JobsResponse,
+  PlanResponse, PlanState, PublicDataset, ReportsResponse, ReviewData, StudioOverview
 } from "./types";
 
 export class ApiError extends Error {
@@ -28,6 +28,13 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
     try { data = JSON.parse(text); } catch { data = text; }
   }
   if (!response.ok) {
+    // A session that has expired, or an account that was signed out
+    // elsewhere, answers 401 with somewhere to go. Carry the current page so
+    // signing in comes back here rather than to the overview.
+    if (response.status === 401 && data && typeof data === "object" && "login_url" in data) {
+      const next = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.assign(`${String((data as { login_url: unknown }).login_url)}?next=${next}`);
+    }
     let message = `Request failed with status ${response.status}`;
     if (data && typeof data === "object" && "error" in data) message = String((data as { error: unknown }).error);
     else if (typeof data === "string" && data.trim()) message = data.slice(0, 300);
@@ -49,6 +56,23 @@ export const api = {
     return post<{ dataset: PublicDataset }>("/api/studio/dataset", form);
   },
   clean: (form: FormData, signal?: AbortSignal) => post<CleanResult>("/api/studio/clean", form, signal),
+
+  // The plain-English flow: describe, then approve what you agree with.
+  plan: (form: FormData, signal?: AbortSignal) =>
+    post<PlanResponse>("/api/studio/plan", form, signal),
+  planState: (signal?: AbortSignal) => request<PlanState>("/api/studio/plan", { signal }),
+  approvePlan: (ids: string[]) => {
+    const form = new FormData();
+    form.set("decisions", JSON.stringify(ids));
+    form.set("confirm", "yes");
+    return post<ApprovalResult>("/api/studio/plan/approve", form);
+  },
+  undoPlan: () => {
+    const form = new FormData();
+    form.set("confirm", "yes");
+    return post<{ run: CleaningRunStatus; message: string }>("/api/studio/plan/undo", form);
+  },
+
   review: () => request<ReviewData>("/api/studio/clean/review"),
   applyReview: (form: FormData) =>
     post<{ run: CleaningRunStatus }>("/api/studio/clean/review/apply", form),

@@ -1,354 +1,379 @@
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Download } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Download, Undo2 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
-import type { CleanResult, ContractResult } from "@/lib/types";
-import { useOverview } from "@/hooks/queries";
+import { api, ApiError } from "@/lib/api";
+import type { AnswerMap, ApprovalResult, CleaningPlan, Decision, PlanResponse } from "@/lib/types";
 import {
-  Alert, Badge, Button, DataTable, Field, Input, PageHeader, Panel, PanelBody, PanelHeader, Select, Stat,
-  Tabs, TabsContent, TabsList, TabsTrigger, Textarea, type Tone
+  Alert, Button, PageHeader, Panel, PanelBody, PanelHeader, Textarea,
 } from "@/components/ui/primitives";
 import { Dropzone } from "@/components/ui/Dropzone";
-import { TrustLedger } from "@/components/cleaner/TrustLedger";
-import { ReviewPanel } from "@/components/cleaner/ReviewPanel";
-import { WithheldPanel } from "@/components/cleaner/WithheldPanel";
-import { fmtInt, fmtPct, humanize } from "@/lib/format";
+import { DecisionList } from "@/components/cleaner/DecisionList";
+import { fmtInt } from "@/lib/format";
 
-const DATE_FORMATS = ["YYYY-MM-DD", "MM/DD/YYYY", "DD/MM/YYYY", "YYYY/MM/DD"];
-const splitList = (s: string) => s.split(",").map(x => x.trim()).filter(Boolean);
+/**
+ * Cleaning, in three steps: the file, what you want, what it will do.
+ *
+ * The contract fields that used to live on this form — decimal precision,
+ * allowed categories, date formats — are now asked for on the decision they
+ * belong to, once you can see the column and the count. Nothing is demanded
+ * before the file has been read.
+ */
 
-function Disclosure({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <details className="group rounded-md border border-line">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden">
-        <span>{title}{hint && <span className="ml-2 text-xs font-normal text-muted">{hint}</span>}</span>
-        <span className="text-xs text-muted group-open:hidden">Show</span>
-        <span className="hidden text-xs text-muted group-open:inline">Hide</span>
-      </summary>
-      <div className="grid gap-4 border-t border-line p-4 sm:grid-cols-2">{children}</div>
-    </details>
-  );
+/**
+ * Restate where things stand after applying.
+ *
+ * The server writes the summary for the plan it just built, which is correct
+ * until something is applied. From then on the page knows more than that
+ * sentence does, so it writes its own in the same shape.
+ */
+function summarize(decisions: Decision[]): string {
+  const count = (state: Decision["state"]) =>
+    decisions.filter((item) => item.state === state).length;
+
+  const parts: string[] = [];
+  const done = count("done");
+  if (done) parts.push(`${done} applied`);
+  const ready = count("ready");
+  if (ready) parts.push(`${ready} still ready to apply`);
+  const blocked = count("blocked");
+  if (blocked) parts.push(`${blocked} waiting on an answer from you`);
+  const unsupported = count("unsupported");
+  if (unsupported) parts.push(`${unsupported} this tool cannot do`);
+  const offered = count("offered");
+  if (offered) parts.push(`${offered} found but not selected`);
+
+  if (!parts.length) return "Nothing left to do on this file.";
+  const sentence =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1) + ".";
 }
 
-function CleanForm({ onSubmit, busy }: { onSubmit: (f: FormData) => void; busy: boolean }) {
+const EXAMPLES = [
+  "Trim the extra spaces",
+  "Remove duplicate rows, leave the IDs alone",
+  "Fix the dates and the blank values",
+  "Clean it up, but don't touch the emails",
+];
+
+function RequestStep({
+  busy, onSubmit,
+}: {
+  busy: boolean;
+  onSubmit: (file: File, request: string) => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
+  const [request, setRequest] = useState("");
   const [error, setError] = useState("");
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!file) { setError("Choose a dataset to validate."); return; }
-    const d = new FormData(e.currentTarget);
-    const out = new FormData();
-    out.set("dataset", file);
-    for (const k of ["text_encoding", "business_requirements", "date_column", "date_format", "decimal_column",
-      "decimal_precision", "decimal_scale", "category_column", "missing_column"]) out.set(k, String(d.get(k) ?? "").trim());
-    const allowed = splitList(String(d.get("allowed") ?? ""));
-    out.set("category_allowed", allowed.length ? JSON.stringify(allowed) : "");
-    const maps: Record<string, string> = {};
-    for (const line of String(d.get("mappings") ?? "").split("\n")) {
-      const i = line.indexOf("=");
-      if (i > 0) maps[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!file) {
+      setError("Choose a file first.");
+      return;
     }
-    out.set("category_mappings", Object.keys(maps).length ? JSON.stringify(maps) : "");
-    const ph = splitList(String(d.get("placeholders") ?? ""));
-    out.set("missing_placeholders", ph.length ? JSON.stringify(ph) : "");
-    out.set("missing_required", d.get("missing_required") ? "true" : "false");
-    out.set("business_keys", String(d.get("business_keys") ?? "").trim());
-    for (const k of ["range_column", "range_min", "range_max"]) out.set(k, String(d.get(k) ?? "").trim());
-    out.set("allow_ai_planner", d.get("allow_ai_planner") ? "true" : "false");
-    out.set("enable_reviewed_corrections", d.get("enable_reviewed_corrections") ? "true" : "false");
     setError("");
-    onSubmit(out);
+    onSubmit(file, request.trim());
   };
+
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate>
-      <Dropzone file={file} onFile={f => { setFile(f); setError(""); }} disabled={busy} />
-      {error && <p role="alert" className="text-xs text-bad">{error}</p>}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Text encoding" htmlFor="text_encoding" hint="Choose Latin-1 only if the source uses it.">
-          <Select id="text_encoding" name="text_encoding" defaultValue="utf-8-sig">
-            <option value="utf-8-sig">UTF-8 (recommended)</option>
-            <option value="latin-1">Latin-1 (older files)</option>
-          </Select>
-        </Field>
-      </div>
-      <Disclosure title="Business requirements" hint="Optional">
-        <Field className="sm:col-span-2" label="Describe the data and what must be preserved" htmlFor="business_requirements"
-          hint="Guides suggestions only; safety rules always win. A configured external AI provider may receive column metadata and this text.">
-          <Textarea id="business_requirements" name="business_requirements" placeholder="Retail transactions. Preserve order IDs and flag unusual dates rather than guessing formats." />
-        </Field>
-      </Disclosure>
-      <Disclosure title="Strict date check" hint="Optional · never changes data">
-        <Field label="Date column (exact name)" htmlFor="date_column"><Input id="date_column" name="date_column" placeholder="order_date" /></Field>
-        <Field label="Expected format" htmlFor="date_format">
-          <Select id="date_format" name="date_format" defaultValue=""><option value="">No date contract</option>{DATE_FORMATS.map(f => <option key={f}>{f}</option>)}</Select>
-        </Field>
-      </Disclosure>
-      <Disclosure title="Exact decimal check" hint="Optional · no rounding">
-        <Field label="Column" htmlFor="decimal_column"><Input id="decimal_column" name="decimal_column" placeholder="unit_price" /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Precision (1–38)" htmlFor="decimal_precision"><Input id="decimal_precision" name="decimal_precision" inputMode="numeric" placeholder="10" /></Field>
-          <Field label="Scale" htmlFor="decimal_scale"><Input id="decimal_scale" name="decimal_scale" inputMode="numeric" placeholder="2" /></Field>
+    <form onSubmit={submit} className="flex flex-col gap-5">
+      <div>
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Your file</h2>
+        <p className="mt-1 text-[13px] text-muted">
+          CSV, Excel, JSON or Parquet. The original is never overwritten.
+        </p>
+        <div className="mt-3">
+          <Dropzone file={file} onFile={setFile} disabled={busy} />
         </div>
-      </Disclosure>
-      <Disclosure title="Category allowlist" hint="Optional · mappings are previews only">
-        <Field label="Column" htmlFor="category_column"><Input id="category_column" name="category_column" placeholder="status" /></Field>
-        <Field label="Allowed values (comma separated)" htmlFor="allowed"><Input id="allowed" name="allowed" placeholder="active, closed, pending" /></Field>
-        <Field className="sm:col-span-2" label="Proposed mappings (one per line, from=to)" htmlFor="mappings" hint="Each target must be an allowed value.">
-          <Textarea id="mappings" name="mappings" className="min-h-[72px] font-mono text-xs" placeholder={"Active=active\nCLOSED=closed"} />
-        </Field>
-      </Disclosure>
-      <Disclosure title="Duplicate keys and numeric range" hint="Optional · checks only">
-        <Field className="sm:col-span-2" label="Business key columns" htmlFor="business_keys"
-          hint='JSON array of column names, for example ["order_id"]. Repeated or missing keys are reported, never deleted.'>
-          <Input id="business_keys" name="business_keys" className="font-mono text-xs" placeholder='["order_id"]' />
-        </Field>
-        <Field label="Range check column" htmlFor="range_column"><Input id="range_column" name="range_column" placeholder="amount" /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Minimum" htmlFor="range_min"><Input id="range_min" name="range_min" inputMode="decimal" placeholder="0" /></Field>
-          <Field label="Maximum" htmlFor="range_max"><Input id="range_max" name="range_max" inputMode="decimal" placeholder="10000" /></Field>
-        </div>
-      </Disclosure>
-      <Disclosure title="Missing-value policy" hint="Optional">
-        <Field label="Column" htmlFor="missing_column"><Input id="missing_column" name="missing_column" placeholder="email" /></Field>
-        <Field label="Placeholders that mean “missing” (comma separated)" htmlFor="placeholders"><Input id="placeholders" name="placeholders" placeholder="N/A, UNKNOWN, -" /></Field>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" name="missing_required" className="size-4 accent-[hsl(var(--brand))]" /> This column is required (missing values are violations)
-        </label>
-      </Disclosure>
-      <div className="space-y-3 rounded-md border border-line p-4">
-        <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" name="enable_reviewed_corrections" className="mt-0.5 size-4 accent-[hsl(var(--brand))]" />
-          <span>Offer reviewable whitespace corrections
-            <span className="mt-0.5 block text-2xs leading-4 text-muted">Finds text values with outer spaces and holds them for your explicit approval. Nothing is applied without it.</span>
-          </span>
-        </label>
-        <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" name="allow_ai_planner" className="mt-0.5 size-4 accent-[hsl(var(--brand))]" />
-          <span>Let an AI model suggest additional checks
-            <span className="mt-0.5 block text-2xs leading-4 text-muted">Sends column metadata and your requirements text to the configured provider. Suggestions are advisory; safety rules still decide what may run.</span>
-          </span>
-        </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-lg text-xs leading-5 text-muted">Only exact numeric conversions run automatically. Everything else is held for your review.</p>
-        <Button type="submit" variant="primary" disabled={busy}>{busy ? "Validating…" : "Validate file"}</Button>
+
+      <div>
+        <label htmlFor="request" className="text-[15px] font-semibold tracking-[-0.01em]">
+          What would you like done?
+        </label>
+        <p className="mt-1 text-[13px] text-muted">
+          In your own words. Leave it blank and the file will just be described to you.
+        </p>
+        <Textarea
+          id="request"
+          rows={3}
+          value={request}
+          onChange={(event) => setRequest(event.target.value)}
+          disabled={busy}
+          placeholder="Trim the extra spaces and remove duplicate rows, but leave the IDs alone"
+          className="mt-3"
+        />
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {EXAMPLES.map((example) => (
+            <button
+              key={example}
+              type="button"
+              disabled={busy}
+              onClick={() => setRequest(example)}
+              className="rounded-full border border-line px-3 py-1.5 text-[12.5px] text-muted hover:border-brand hover:text-fg disabled:opacity-50"
+            >
+              {example}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && <Alert tone="warn">{error}</Alert>}
+
+      <div>
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Reading your file…" : "See what it would do"}
+        </Button>
       </div>
     </form>
   );
 }
 
-const decisionTone = (d: string): Tone => d === "applied" ? "ok" : d === "failed" ? "bad" : d === "review_required" ? "warn" : "neutral";
+function Outcome({
+  result, onUndo, undoing,
+}: {
+  result: ApprovalResult;
+  onUndo: () => void;
+  undoing: boolean;
+}) {
+  const cells = result.applied.reduce((total, item) => total + (item.cells ?? 0), 0);
+  const tone = result.failed.length ? "warn" : "ok";
 
-function contractRows(r: CleanResult): ContractResult[] {
-  return [...(r.date_contract ? [r.date_contract] : []), ...(r.business_contracts ?? [])];
-}
-
-function Results({ r }: { r: CleanResult }) {
-  const ui = r.cleaning_ui;
-  const contracts = contractRows(r);
-  const issueCols = r.quality_diagnostics.columns.filter(c => c.issues.length || c.protected);
-  const withheld = r.declined_corrections ?? ui.declined_corrections ?? [];
   return (
-    <div className="space-y-5">
-      <TrustLedger run={ui} />
-      {ui.status === "failed" && <Alert tone="bad" title="Do not use this output">A validation gate failed. The previously active dataset was not replaced.</Alert>}
-      {(r.source_warnings.length > 0 || r.spreadsheet_risk_detected) && (
-        <Alert tone="warn" title={r.spreadsheet_risk_detected ? `Formula-like text found, so output was saved as ${r.output_format.toUpperCase()}` : "Import and export notices"}>
-          <ul className="list-disc pl-4">{r.source_warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
-        </Alert>
+    <Alert tone={tone} title={result.failed.length ? "Partly applied" : "Applied"}>
+      <p>{result.message}</p>
+      {result.failed.length > 0 && (
+        <p className="mt-2">
+          Nothing after the failure was attempted, so the file is in a state you can
+          still reason about. Read the plan again to carry on from there.
+        </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Stat label="Steps applied" value={fmtInt(ui.applied_steps)} />
-        <Stat label="Cells converted" value={fmtInt(ui.converted_cells ?? 0)} />
-        <Stat label="Steps held for review" value={fmtInt(ui.review_required_steps)} hint="proposed steps, not findings"
-          tone={ui.review_required_steps ? "warn" : undefined} />
-        <Stat label="Source findings" value={fmtInt(ui.source_issue_count)} hint="columns with observed issues" />
-        <Stat label="Failed steps" value={fmtInt(ui.failed_steps)} tone={ui.failed_steps ? "bad" : undefined} />
-        {withheld.length > 0 && (
-          <Stat label="Found but not offered" value={fmtInt(withheld.reduce((n, d) => n + (d.candidate_cells ?? 0), 0))}
-            tone="warn" hint={`across ${withheld.length} rule(s)`} />
+      {result.refused.length > 0 && (
+        <ul className="mt-2 list-disc pl-5">
+          {result.refused.map((item) => (
+            <li key={item.id}>
+              {item.column ? <code>{item.column}</code> : item.id}: {item.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        {result.applied.length > 0 && (
+          <Button variant="secondary" onClick={onUndo} disabled={undoing}>
+            <Undo2 className="mr-1.5 h-4 w-4" />
+            {undoing ? "Putting it back…" : `Undo ${fmtInt(cells)} changes`}
+          </Button>
         )}
+        <a
+          href="/download-cleaned-dataset"
+          className="inline-flex items-center gap-1.5 text-[13.5px] underline decoration-line underline-offset-2 hover:decoration-brand"
+        >
+          <Download className="h-4 w-4" />
+          Download the result
+        </a>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={() => { window.location.href = r.download_url; }}><Download className="size-4" /> Download validated output</Button>
-        <Link to="/analyst" className="inline-flex h-9 items-center gap-2 rounded-md border border-line bg-raised px-4 text-sm hover:border-muted/50">Analyze this dataset <ArrowRight className="size-3.5" /></Link>
-        <span className="text-xs text-muted">{fmtInt(r.rows_before_cleaning)} → {fmtInt(r.rows_after_cleaning)} rows · {r.output_format.toUpperCase()} · {r.text_encoding}</span>
-      </div>
-
-      <Tabs defaultValue={ui.can_approve ? "review" : "findings"}>
-        <TabsList aria-label="Cleaning result sections">
-          {ui.can_approve && <TabsTrigger value="review">Review &amp; approve</TabsTrigger>}
-          <TabsTrigger value="findings">Findings{withheld.length > 0 && <span className="num ml-1 text-2xs text-warn">{withheld.length}</span>}</TabsTrigger>
-          <TabsTrigger value="decisions">Decisions <span className="num ml-1 text-2xs text-muted">{r.cleaning_preview.reviews.length}</span></TabsTrigger>
-          <TabsTrigger value="preview">Before &amp; after</TabsTrigger>
-          <TabsTrigger value="audit">Validation &amp; audit</TabsTrigger>
-        </TabsList>
-
-        {ui.can_approve && <TabsContent value="review">{ui.run_id && <ReviewPanel runId={ui.run_id} />}</TabsContent>}
-
-        <TabsContent value="findings" className="space-y-5">
-          <WithheldPanel items={withheld} />
-          {contracts.length > 0 && (
-            <Panel>
-              <PanelHeader title="Contract checks" description="Your explicit rules, checked against every populated value. Nothing was changed." />
-              <PanelBody>
-                <DataTable columns={[
-                  { key: "title", label: "Rule", render: c => String(c.title ?? humanize(String(c.rule_id))) },
-                  { key: "column", label: "Column" },
-                  { key: "status", label: "Result", render: c => <Badge tone={c.status === "valid" ? "ok" : c.status === "violations" ? "bad" : "neutral"}>{humanize(String(c.status))}</Badge> },
-                  { key: "valid_rows", label: "Valid", numeric: true },
-                  { key: "invalid_rows", label: "Invalid", numeric: true },
-                  { key: "missing_rows", label: "Missing", numeric: true },
-                  { key: "example_invalid_rows", label: "Example rows", render: c => (c.example_invalid_rows as number[]).join(", ") || "—" }
-                ]} rows={contracts as unknown as Array<Record<string, unknown>>} />
-              </PanelBody>
-            </Panel>
-          )}
-          <Panel>
-            <PanelHeader title="Column diagnostics" description="What each column appears to be and why. Classification never grants permission to edit values." />
-            <PanelBody>
-              <DataTable maxHeight="480px" columns={[
-                { key: "column", label: "Column" },
-                { key: "physical_type", label: "Stored as" },
-                { key: "semantic_hint", label: "Looks like", render: c => `${humanize(String(c.semantic_hint))} (${String(c.semantic_confidence)})` },
-                { key: "protected", label: "Protection", render: c => c.protected ? <Badge tone="brand">Protected</Badge> : "—" },
-                { key: "issues", label: "Findings", render: c => (c.issues as unknown[]).length ? <Badge tone="warn">{(c.issues as unknown[]).length} issue(s)</Badge> : <Badge tone="ok">None</Badge> },
-                { key: "semantic_evidence", label: "Evidence" }
-              ]} rows={r.quality_diagnostics.columns as unknown as Array<Record<string, unknown>>} />
-              {issueCols.length === 0 && <p className="mt-3 text-xs text-muted">No column-level findings were detected.</p>}
-            </PanelBody>
-          </Panel>
-        </TabsContent>
-
-        <TabsContent value="decisions" className="space-y-5">
-          <Panel>
-            <PanelHeader title="Every proposed step and what happened to it"
-              description="One row per proposed step. This is the count behind “Held for review”, and it does not match the planner's observations below — a step can exist without a matching observation, and one observation can produce several steps." />
-            <PanelBody>
-              <DataTable maxHeight="520px" columns={[
-                { key: "action", label: "Action", render: x => humanize(String(x.action)) },
-                { key: "column", label: "Column" },
-                { key: "decision", label: "Status", render: x => <Badge tone={decisionTone(String(x.decision ?? x.status))}>{humanize(String(x.decision ?? x.status))}</Badge> },
-                { key: "candidate_rows", label: "Candidate rows", numeric: true, render: x => x.candidate_rows == null ? "—" : fmtInt(x.candidate_rows as number) },
-                { key: "reason", label: "Reason" }
-              ]} rows={r.cleaning_preview.reviews as unknown as Array<Record<string, unknown>>} />
-            </PanelBody>
-          </Panel>
-          {r.cleaning_plan.issues.length > 0 && (
-            <Panel>
-              <PanelHeader title="Planner observations"
-                description="What the planner noticed, not what it proposed to do. These are not validator checks, and the count is independent of the step count above." />
-              <PanelBody>
-                <DataTable columns={[
-                  { key: "column", label: "Column" }, { key: "issue_type", label: "Issue", render: x => humanize(String(x.issue_type)) },
-                  { key: "severity", label: "Severity", render: x => <Badge tone={x.severity === "high" ? "bad" : x.severity === "medium" ? "warn" : "neutral"}>{String(x.severity)}</Badge> },
-                  { key: "recommendation", label: "Recommendation" }
-                ]} rows={r.cleaning_plan.issues as unknown as Array<Record<string, unknown>>} />
-              </PanelBody>
-            </Panel>
-          )}
-        </TabsContent>
-
-        <TabsContent value="preview">
-          <Alert tone="info" className="mb-4">Previews show the first rows only. Identifier and sensitive-looking values are masked.</Alert>
-          <div className="grid gap-5 xl:grid-cols-2">
-            {([["Before (source)", r.preview_before], ["After (validated output)", r.preview_after]] as const).map(([title, rows]) => (
-              <Panel key={title}>
-                <PanelHeader title={title} />
-                <PanelBody>
-                  <DataTable maxHeight="420px" columns={Object.keys(rows[0] ?? {}).map(k => ({ key: k, label: k }))} rows={rows} />
-                </PanelBody>
-              </Panel>
-            ))}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="audit" className="space-y-5">
-          <div className="grid gap-5 lg:grid-cols-2">
-            <Panel>
-              <PanelHeader title="Validation gates" actions={<Badge tone={r.cleaning_validation.passed ? "ok" : "bad"}>{r.cleaning_validation.passed ? "All passed" : "Failed"}</Badge>} />
-              <PanelBody className="space-y-2 text-xs">
-                {[
-                  ["Row count preserved", r.cleaning_validation.rows_before === r.cleaning_validation.rows_after, `${fmtInt(r.cleaning_validation.rows_before)} → ${fmtInt(r.cleaning_validation.rows_after)}`],
-                  ["Columns preserved", r.cleaning_validation.columns_preserved, ""],
-                  ["Protected columns untouched", true, r.cleaning_validation.protected_columns.join(", ") || "none declared"],
-                  ["No failed steps", r.cleaning_validation.failed_steps === 0, `${r.cleaning_validation.failed_steps} failed`]
-                ].map(([label, ok, note]) => (
-                  <div key={String(label)} className="flex items-center justify-between gap-3 border-b border-line/60 pb-2 last:border-0">
-                    <span>{String(label)}</span>
-                    <span className="flex items-center gap-2 text-muted">{String(note)}<Badge tone={ok ? "ok" : "bad"}>{ok ? "Pass" : "Fail"}</Badge></span>
-                  </div>
-                ))}
-                {r.cleaning_validation.errors.map((e, i) => <Alert key={i} tone="bad">{e}</Alert>)}
-              </PanelBody>
-            </Panel>
-            <Panel>
-              <PanelHeader title="Run record" />
-              <PanelBody className="space-y-2 text-xs">
-                {[["Run ID", r.cleaning_audit.run_id], ["Source SHA-256", r.source_sha256], ["Execution engine", ui.execution_engine ?? "—"],
-                  ["Planner", ui.planner_status ? humanize(String(ui.planner_status)) : "Deterministic rules only"],
-                  ["Publication", humanize(r.publication_status)], ["Missing cells in source", fmtPct(r.dataset_profile.overall_missing_pct, 2)],
-                  ["Exact duplicate rows", fmtInt(r.dataset_profile.duplicate_rows)]].map(([k, v]) => (
-                  <div key={k} className="flex justify-between gap-4 border-b border-line/60 pb-2 last:border-0"><span className="text-muted">{k}</span><span className="num min-w-0 break-all text-right">{v}</span></div>
-                ))}
-              </PanelBody>
-            </Panel>
-          </div>
-          <Panel>
-            <PanelHeader title="Suggested validation checklist" description="Proposed by the planner. These are suggestions, not automated checks." />
-            <PanelBody><ul className="list-disc space-y-1 pl-5 text-xs leading-5">{r.cleaning_plan.validation_checks.map((c, i) => <li key={i}>{c}</li>)}</ul></PanelBody>
-          </Panel>
-        </TabsContent>
-      </Tabs>
-    </div>
+    </Alert>
   );
 }
 
 export default function Cleaner() {
-  const qc = useQueryClient();
-  const { data: overview } = useOverview();
-  const cached = useQuery({ queryKey: ["cleanResult"], queryFn: () => null as CleanResult | null, enabled: false, staleTime: Infinity, gcTime: Infinity });
-  const run = useMutation({
-    mutationFn: (form: FormData) => api.clean(form),
-    onSuccess: async result => {
-      qc.setQueryData(["cleanResult"], result);
-      await qc.invalidateQueries();
-      toast.success("Validation finished");
+  const queryClient = useQueryClient();
+  const [plan, setPlan] = useState<CleaningPlan | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [request, setRequest] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [answers, setAnswers] = useState<AnswerMap>({});
+  const [outcome, setOutcome] = useState<ApprovalResult | null>(null);
+
+  const adopt = (response: PlanResponse) => {
+    setPlan(response.plan);
+    setSelected(new Set(response.plan.decisions.filter((d) => d.selected).map((d) => d.id)));
+    setOutcome(null);
+    queryClient.invalidateQueries({ queryKey: ["overview"] });
+  };
+
+  const planning = useMutation({
+    mutationFn: ({ chosen, text, given }: { chosen: File; text: string; given: AnswerMap }) => {
+      const form = new FormData();
+      form.set("dataset", chosen);
+      form.set("request_text", text);
+      form.set("answers", JSON.stringify(given));
+      return api.plan(form);
     },
-    onError: async () => { await qc.invalidateQueries({ queryKey: ["overview"] }); }
+    onSuccess: adopt,
+    onError: (error: ApiError) => toast.error(error.message),
   });
-  const result = cached.data ?? null;
-  const resultsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (run.isSuccess) resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [run.isSuccess, run.submittedAt]);
-  const lastRun = overview?.latest_cleaning_run;
+
+  const approving = useMutation({
+    mutationFn: (ids: string[]) => api.approvePlan(ids),
+    onSuccess: (result) => {
+      setOutcome(result);
+      if (result.applied.length) toast.success(result.message);
+      else toast.error(result.message);
+
+      // Deliberately not re-planning from the file here. Re-uploading it would
+      // start a fresh run against the untouched original, which loses the undo
+      // and offers the work that was just done all over again. The applied
+      // rows are marked instead, and stay on screen so the run reads as a
+      // history of what happened.
+      const applied = new Set(result.applied.map((item) => item.id));
+      setPlan((current) => {
+        if (!current) return current;
+        const decisions = current.decisions.map((decision) =>
+          applied.has(decision.id)
+            ? {
+                ...decision,
+                state: "done" as const,
+                selected: false,
+                selectable: false,
+                fingerprint: null,
+                reason: "Applied in this run. Undo puts it back.",
+              }
+            : decision,
+        );
+        // The summary came from the server describing the plan before any of
+        // this ran. Leaving it would keep saying "ready to apply" about
+        // changes that have already been applied.
+        return { ...current, decisions, summary: summarize(decisions) };
+      });
+      setSelected(new Set());
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+    },
+    onError: (error: ApiError) => toast.error(error.message),
+  });
+
+  const undoing = useMutation({
+    mutationFn: () => api.undoPlan(),
+    onSuccess: (result) => {
+      toast.success(result.message);
+      setOutcome(null);
+      if (file) planning.mutate({ chosen: file, text: request, given: answers });
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+    },
+    onError: (error: ApiError) => toast.error(error.message),
+  });
+
+  const start = (chosen: File, text: string) => {
+    setFile(chosen);
+    setRequest(text);
+    setAnswers({});
+    planning.mutate({ chosen, text, given: {} });
+  };
+
+  const toggle = (id: string, next: boolean) =>
+    setSelected((current) => {
+      const updated = new Set(current);
+      if (next) updated.add(id);
+      else updated.delete(id);
+      return updated;
+    });
+
+  const answer = (id: string, next: Record<string, unknown>) =>
+    setAnswers((current) => ({ ...current, [id]: next }));
+
+  const replan = () => {
+    if (file) planning.mutate({ chosen: file, text: request, given: answers });
+  };
+
+  const tickedCount = useMemo(() => {
+    if (!plan) return 0;
+    return plan.decisions.filter((item) => selected.has(item.id) && item.fingerprint).length;
+  }, [plan, selected]);
 
   return (
-    <>
-      <PageHeader title="Data cleaner" description="Upload a file to validate it. The cleaner reports what changed, what it held back, and what it could not verify." />
-      <div className="space-y-6">
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Clean a dataset"
+        description="Say what you want in plain English. Nothing changes until you approve it, and anything applied can be undone."
+      />
+
+      <Panel>
+        <PanelHeader title="Start here" />
+        <PanelBody>
+          <RequestStep busy={planning.isPending} onSubmit={start} />
+        </PanelBody>
+      </Panel>
+
+      {outcome && (
+        <Outcome result={outcome} onUndo={() => undoing.mutate()} undoing={undoing.isPending} />
+      )}
+
+      {plan && (
         <Panel>
-          <PanelHeader title="Validate a file" description="The validated output becomes the active dataset for analysis and architecture." />
-          <PanelBody><CleanForm onSubmit={f => run.mutate(f)} busy={run.isPending} /></PanelBody>
+          <PanelHeader
+            title="What it would do"
+            description={plan.summary}
+          />
+          <PanelBody className="flex flex-col gap-6">
+            {/* A request that could not be carried out is said out loud. Being
+                quiet about it would let someone assume it happened. */}
+            {plan.unmatched.length > 0 && (
+              <Alert tone="warn" title="Part of your request was not acted on">
+                <p>This tool cleans a single file. It did not do:</p>
+                <ul className="mt-1.5 list-disc pl-5">
+                  {plan.unmatched.map((phrase) => (
+                    <li key={phrase}>“{phrase}”</li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+
+            {plan.deferred_answers.length > 0 && (
+              <Alert tone="info" title="Some answers are kept for the next run">
+                <ul className="list-disc pl-5">
+                  {plan.deferred_answers.map((item) => (
+                    <li key={item.id}>
+                      <code>{item.column}</code>: {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+
+            {plan.decisions.length === 0 ? (
+              <p className="text-[14px] text-muted">
+                Nothing in this file needs attention.
+              </p>
+            ) : (
+              <DecisionList
+                decisions={plan.decisions}
+                selected={selected}
+                answers={answers}
+                onToggle={toggle}
+                onAnswer={answer}
+                onReplan={replan}
+                replanning={planning.isPending}
+              />
+            )}
+
+            {plan.withheld.length > 0 && (
+              <Alert tone="info" title="Held back by the engine">
+                <ul className="list-disc pl-5">
+                  {plan.withheld.map((item, index) => (
+                    <li key={index}>
+                      {item.column ? <code>{item.column}</code> : "dataset"}: {item.reason}
+                      {item.candidates ? ` (${fmtInt(item.candidates)} values)` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+          </PanelBody>
         </Panel>
-        {run.isError && (
-          <Alert tone="bad" title="Cleaning failed and nothing was published">
-            {(run.error as Error).message} Your previously active dataset, if any, was not replaced.
-          </Alert>
-        )}
-        {run.isPending && <Alert tone="info" title="Validating">Profiling the file, planning steps and checking the output against the source. Large files can take a minute.</Alert>}
-        <div ref={resultsRef} className="scroll-mt-20">{!run.isPending && result && <Results r={result} />}</div>
-        {!run.isPending && !result && lastRun && (
-          <div>
-            <h2 className="mb-2 text-sm">Latest run in this session</h2>
-            <TrustLedger run={lastRun} />
-            <p className="mt-3 text-xs text-muted">Detailed tables are only kept for the run you just completed in this tab. Upload again to see them.</p>
-          </div>
-        )}
-      </div>
-    </>
+      )}
+
+      {plan && tickedCount > 0 && (
+        <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-4 rounded-xl border border-brand/40 bg-surface/95 px-4 py-3.5 shadow-lg backdrop-blur">
+          <p className="flex-1 text-[13.5px]">
+            {tickedCount === 1 ? "1 change" : `${tickedCount} changes`} ticked. Nothing has been
+            applied yet.
+          </p>
+          <Button variant="primary" onClick={() => approving.mutate([...selected])} disabled={approving.isPending}>
+            {approving.isPending ? "Applying…" : `Apply ${tickedCount === 1 ? "this change" : "these changes"}`}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

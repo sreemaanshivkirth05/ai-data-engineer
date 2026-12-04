@@ -25,7 +25,7 @@ answers into the contract the pipeline already accepts.
 import json
 
 from engineer_runtime.cleaning_intent import (
-    BLOCKED, OFFERED, READY, build_plan, parse_request,
+    BLOCKED, OFFERED, READY, UNSUPPORTED, build_plan, parse_request,
 )
 
 # Only one column per contract kind can be declared per run, because that is
@@ -253,6 +253,11 @@ def plan_payload(result, review, request_text, answers=None, deferred=None):
         action = ACTION_FOR_ISSUE.get(decision["type"])
         rule = by_rule.get((decision["column"], action)) if action else None
 
+        if decision["state"] == OFFERED and not decision["selectable"] and decision.get("asked"):
+            # Reported-only findings (a damaged identifier, say) that the
+            # person actually asked about.
+            decision["state"] = UNSUPPORTED
+
         if rule:
             decision["fingerprint"] = rule.get("fingerprint")
             decision["examples"] = rule.get("examples", [])[:4]
@@ -272,11 +277,18 @@ def plan_payload(result, review, request_text, answers=None, deferred=None):
                 decision["reason"] = ("The engine needs this answer before it can "
                                       "build a rule it is able to check.")
             else:
-                decision["state"] = OFFERED
+                decision["state"] = UNSUPPORTED if decision.get("asked") else OFFERED
                 decision["selected"] = False
                 decision["selectable"] = False
-                decision["reason"] = ("Reported, but this engine has no verified way "
-                                      "to carry it out, so it will not pretend to.")
+                # The proposal described what you might reasonably expect. Since
+                # it will not happen, say so here rather than leaving a sentence
+                # on screen that reads like a plan.
+                decision["proposal"] = "Nothing. This engine cannot do it."
+                decision["reason"] = (
+                    "You asked for this, and this engine has no verified way to "
+                    "carry it out. It will not pretend otherwise."
+                    if decision.get("asked") else
+                    "Reported, but this engine has no verified way to carry it out.")
 
     plan["counts"] = {state: sum(1 for item in plan["decisions"] if item["state"] == state)
                       for state in set(item["state"] for item in plan["decisions"])}
@@ -292,6 +304,7 @@ def _restate(plan):
     ready = plan["counts"].get(READY, 0)
     blocked = plan["counts"].get(BLOCKED, 0)
     offered = plan["counts"].get(OFFERED, 0)
+    unsupported = plan["counts"].get(UNSUPPORTED, 0)
 
     if not plan["decisions"]:
         return "Nothing in this file needs attention."
@@ -304,6 +317,10 @@ def _restate(plan):
         parts.append(f"{ready} change{'' if ready == 1 else 's'} ready to apply")
     if blocked:
         parts.append(f"{blocked} waiting on an answer from you")
+    # Said in the summary, not only in the list below it. Something the person
+    # asked for and is not getting should not need scrolling to discover.
+    if unsupported:
+        parts.append(f"{unsupported} this tool cannot do")
     if offered:
         parts.append(f"{offered} found but not selected")
     if not parts:

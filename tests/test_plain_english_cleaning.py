@@ -30,6 +30,13 @@ TWO_COLUMNS = (b"order_id,status,region,units\n"
                b"A101,Closed ,South,5\n"
                b"A102,active, North,2\n")
 
+# Two rows are exact copies, so a duplicates finding exists.
+DUPLICATED = (b"order_id,status,units\n"
+              b"A100,  active,3\n"
+              b"A101,Closed ,5\n"
+              b"A101,Closed ,5\n"
+              b"A102,active,2\n")
+
 DATED = (b"order_id,signup_date,units\n"
          b"A100,03/04/2026,3\n"
          b"A101,05/06/2026,5\n"
@@ -102,6 +109,27 @@ class PlanTests(PlanFlowTestCase):
     def test_a_request_the_engine_cannot_honour_is_reported_not_ignored(self):
         plan = self.plan("trim the spaces and then email this to my manager")
         self.assertTrue(plan["unmatched"])
+
+    def test_an_understood_request_the_engine_cannot_perform_is_not_filed_as_unasked(self):
+        """Removing duplicates is understood and cannot be carried out.
+
+        It must not land in "found, but you did not ask for it" — the person
+        asked, nothing happened, and that wording would let them believe it
+        had been handled. It gets its own state saying so.
+        """
+        plan = self.plan("remove the duplicate rows", payload=DUPLICATED, name="dupes.csv")
+        duplicates = self.decision(plan, "duplicates:@rows")
+        self.assertTrue(duplicates["asked"])
+        self.assertEqual(duplicates["state"], "unsupported")
+        self.assertFalse(duplicates["selectable"])
+        self.assertIn("cannot do it", duplicates["proposal"])
+        self.assertIn("You asked for this", duplicates["reason"])
+
+    def test_the_same_finding_is_merely_offered_when_it_was_not_asked_for(self):
+        plan = self.plan("trim the spaces", payload=DUPLICATED, name="dupes.csv")
+        duplicates = self.decision(plan, "duplicates:@rows")
+        self.assertFalse(duplicates["asked"])
+        self.assertEqual(duplicates["state"], "offered")
 
     def test_a_decision_needing_a_declaration_blocks_and_asks_for_it(self):
         plan = self.plan("fix the dates", payload=DATED, name="dated.csv")

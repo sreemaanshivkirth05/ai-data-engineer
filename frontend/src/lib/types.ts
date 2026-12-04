@@ -195,3 +195,87 @@ export type StoredAnalysis = Omit<AnalysisReport, "narrative" | "story"> & {
 };
 export type StoredArchitecture = ArchitectResult & { generated_at: string; dataset_name: string };
 export type ReportsResponse = { analysis: StoredAnalysis | null; architecture: StoredArchitecture | null };
+
+// ---------------------------------------------------------------------------
+// The plain-English cleaning flow.
+// A decision's `state` is the whole substance of the review screen:
+//   ready      ticked, will run when you submit
+//   blocked    you asked for it, but the engine needs an answer first
+//   offered    found, but you did not ask for it
+//   protected  will not be changed, whoever asks
+//   excluded   you said to leave this one alone
+export type DecisionState =
+  | "ready" | "blocked" | "offered" | "protected" | "excluded"
+  // asked for, and this engine has no verified way to do it
+  | "unsupported"
+  // applied during this run, and still undoable
+  | "done";
+
+export type AnswerField = { name: string; label: string; placeholder?: string };
+export type AnswerOption = { value: string; label: string };
+export type AnswerForm = {
+  kind: string; question: string;
+  options?: AnswerOption[]; fields?: AnswerField[];
+};
+
+export type Decision = {
+  id: string;
+  type: string;
+  column: string | null;
+  role?: string | null;
+  state: DecisionState;
+  selected: boolean;
+  selectable: boolean;
+  protected: boolean;
+  answered: boolean;
+  asked: boolean;
+  count: number;
+  finding: string;
+  proposal: string;
+  why: string;
+  reason: string | null;
+  reversible: boolean;
+  fingerprint: string | null;
+  examples: { before?: string; after?: string }[];
+  answer_form: AnswerForm | null;
+};
+
+export type CleaningPlan = {
+  decisions: Decision[];
+  counts: Partial<Record<DecisionState, number>>;
+  summary: string;
+  request: string;
+  asked_for_nothing: boolean;
+  unmatched: string[];
+  approvable: number;
+  deferred_answers: { id: string; column: string; kind: string; reason: string }[];
+  withheld: { column?: string; action?: string; reason?: string; candidates?: number }[];
+};
+
+export type PlanResponse = {
+  plan: CleaningPlan;
+  dataset: PublicDataset | null;
+  run: CleaningRunStatus | null;
+  review_token: string;
+};
+
+export type PlanState = {
+  run_id: string; review_token: string;
+  choices: { column: string; action: string; fingerprint: string; candidate_cells: number }[];
+  expired: boolean; approved_steps: number; approved_cells: number;
+  can_rollback: boolean; rolled_back: boolean;
+  run: CleaningRunStatus | null;
+};
+
+export type ApprovalResult = {
+  applied: { id: string; column: string; action: string; cells: number }[];
+  failed: { id: string; column: string; reason: string }[];
+  refused: { id: string; column?: string; reason: string }[];
+  stopped_early: boolean;
+  run: CleaningRunStatus | null;
+  message: string;
+};
+
+// Answers are collected per decision id and posted back so the engine can
+// build a rule it is able to check.
+export type AnswerMap = Record<string, Record<string, unknown>>;
