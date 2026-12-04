@@ -20,6 +20,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from engineer_runtime import auth_routes
+from engineer_runtime.cleaning_requests import (
+    contract_from_answers, parse_answers, plan_payload, resolve_from_review,
+)
 from engineer_runtime.studio_access import (
     StudioAccessMiddleware, accounts, access_summary, approval_permitted, actor,
 )
@@ -1694,6 +1697,183 @@ async def studio_review_rollback(
     except ReviewBlocked as error:
         return api_error(str(error), error.status_code)
     return studio_json({"run": load_session_state(request).get("latest_cleaning_run")})
+
+
+# ======================================================
+# PLAIN-ENGLISH CLEANING FLOW
+# ======================================================
+# Upload, say what you want, look at what it proposes, tick, submit once.
+# The engine underneath is the same one the review endpoints above drive:
+# same policy gate, same approval binding, same audit trail, same rollback.
+
+
+def _current_review(request):
+    """The live review for this session, or None with a reason."""
+    state = load_session_state(request)
+    run_id = state.get("review_run_id")
+    token = state.get("review_token")
+    if not run_id or not token:
+        return None, None, None, "Upload a file first — there is no plan to act on yet."
+    try:
+        review = review_page_data(run_id, ensure_session_id(request), token)
+    except (ValueError, OSError, KeyError) as error:
+        return None, run_id, token, str(error)
+    return review, run_id, token, None
+
+
+@app.post("/api/studio/plan")
+async def studio_plan(
+    request: Request,
+    dataset: UploadFile = File(...),
+    request_text: str = Form(""),
+    answers: str = Form(""),
+    text_encoding: str = Form("utf-8-sig"),
+):
+    """Read the file, read the request, and say what would be done.
+
+    Nothing is changed here. Re-posting with more answers filled in rebuilds
+    the plan with those declarations in place, which is how a question asked
+    on a decision turns into a rule that can be approved.
+    """
+    answered = parse_answers(answers)
+    contract, date_column, date_format, deferred = contract_from_answers(answered)
+    try:
+        result = perform_clean(request, dataset, request_text, text_encoding,
+                               date_column, date_format, contract)
+    except Exception as error:
+        logger.warning("Plan attempt rejected: %s", type(error).__name__)
+        return api_error(str(error) or "That file could not be read.", 400)
+
+    review, _, token, problem = _current_review(request)
+    if review is None:
+        return api_error(problem or "The plan could not be prepared.", 409)
+
+    payload = plan_payload(result, review, request_text, answered, deferred)
+    return studio_json({
+        "plan": json_safe(payload),
+        "dataset": public_dataset(result),
+        "run": load_session_state(request).get("latest_cleaning_run"),
+        "review_token": token,
+    })
+
+
+@app.get("/api/studio/plan")
+async def studio_plan_state(request: Request):
+    """Where the current plan stands, without re-uploading anything."""
+    review, run_id, token, problem = _current_review(request)
+    if review is None:
+        return api_error(problem, 404 if not run_id else 409)
+    return studio_json({
+        "run_id": run_id, "review_token": token,
+        "choices": review.get("choices", []),
+        "expired": review.get("expired"),
+        "approved_steps": review.get("approved_steps"),
+        "approved_cells": review.get("approved_cells"),
+        "can_rollback": review.get("can_rollback"),
+        "rolled_back": review.get("rolled_back"),
+        "run": load_session_state(request).get("latest_cleaning_run"),
+    })
+
+
+@app.post("/api/studio/plan/approve")
+async def studio_plan_approve(
+    request: Request,
+    decisions: str = Form(""),
+    confirm: str = Form(""),
+):
+    """Apply everything that was ticked, in one submission.
+
+    Each rule still goes through the same single-rule approval the review
+    endpoint uses, one after another, so a failure part-way leaves the
+    earlier rules applied and says exactly where it stopped. Nothing is
+    silently skipped.
+    """
+    if not approval_permitted():
+        return api_error("This account may validate but not approve changes.", 403)
+    if confirm != "yes":
+        return api_error("Approval needs an explicit confirmation.", 400)
+
+    try:
+        wanted = json.loads(decisions) if decisions else []
+    except ValueError:
+        return api_error("The list of approved decisions could not be read.", 400)
+    if not isinstance(wanted, list) or not wanted:
+        return api_error("Tick at least one change before submitting.", 400)
+    if len(wanted) > 50:
+        return api_error("Approve at most 50 changes in one submission.", 400)
+
+    review, run_id, token, problem = _current_review(request)
+    if review is None:
+        return api_error(problem, 409)
+    if review.get("expired"):
+        return api_error("This plan has expired. Upload the file again.", 409)
+
+    approved, refused = resolve_from_review(review, wanted)
+    if not approved:
+        return api_error(
+            "None of those can be approved. " + (refused[0]["reason"] if refused else ""),
+            409)
+
+    applied, failed = [], []
+    for item in approved:
+        try:
+            # The approval token is single-use and rotates on every applied
+            # rule, so each step of a batch has to read the current one. Using
+            # the token the batch started with would apply the first rule and
+            # then report the rest as stale.
+            current_token = load_session_state(request).get("review_token")
+            perform_review_apply(request, run_id, item["fingerprint"], current_token, "yes")
+            applied.append(item)
+        except ReviewBlocked as error:
+            failed.append({**item, "reason": str(error)})
+            break  # The output path has moved on; later rules need a fresh plan.
+        except (ValueError, OSError, KeyError) as error:
+            failed.append({**item, "reason": str(error)})
+            break
+
+    state = load_session_state(request)
+    return studio_json({
+        "applied": applied,
+        "failed": failed,
+        "refused": refused,
+        "stopped_early": bool(failed) and len(applied) < len(approved),
+        "run": state.get("latest_cleaning_run"),
+        "message": _approval_message(applied, failed, refused),
+    })
+
+
+def _approval_message(applied, failed, refused):
+    cells = sum(int(item.get("cells") or 0) for item in applied)
+    if applied and not failed:
+        columns = ", ".join(sorted({str(item["column"]) for item in applied}))
+        return (f"Applied {len(applied)} change{'' if len(applied) == 1 else 's'} "
+                f"across {columns} — {cells:,} values updated. You can undo this.")
+    if applied and failed:
+        return (f"Applied {len(applied)}, then stopped at {failed[0]['column']}: "
+                f"{failed[0]['reason']} Nothing after that was attempted.")
+    if failed:
+        return f"Nothing was applied. {failed[0]['reason']}"
+    return "Nothing was applied."
+
+
+@app.post("/api/studio/plan/undo")
+async def studio_plan_undo(request: Request, confirm: str = Form("")):
+    """Put the file back the way it was before any of this run was applied."""
+    if confirm != "yes":
+        return api_error("Undo needs an explicit confirmation.", 400)
+    state = load_session_state(request)
+    run_id = state.get("review_run_id")
+    token = state.get("review_token")
+    if not run_id or not token:
+        return api_error("There is nothing to undo in this session.", 404)
+    try:
+        perform_review_rollback(request, run_id, token, "yes")
+    except ReviewBlocked as error:
+        return api_error(str(error), error.status_code)
+    return studio_json({
+        "run": load_session_state(request).get("latest_cleaning_run"),
+        "message": "Put back the way it was before this run's changes.",
+    })
 
 
 @app.get("/api/studio/jobs")
