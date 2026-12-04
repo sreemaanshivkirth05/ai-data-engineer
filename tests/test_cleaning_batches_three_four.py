@@ -202,7 +202,7 @@ class DeadlineTests(unittest.TestCase):
             release.wait(3)
             return "{}"
         with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama", "CLEANER_AI_DEADLINE_SECONDS": "0.02"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.OllamaClient") as provider:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as provider:
                 provider.return_value.generate.side_effect = slow
                 start = time.monotonic()
                 try:

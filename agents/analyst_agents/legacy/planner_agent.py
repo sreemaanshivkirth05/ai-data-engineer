@@ -1,12 +1,12 @@
 import json
 import re
 from difflib import SequenceMatcher
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 
 class PlannerAgent:
     def __init__(self):
-        self.llm = OpenAIClient()
+        self.llm = get_client()
 
     def run(self, question, columns):
         """

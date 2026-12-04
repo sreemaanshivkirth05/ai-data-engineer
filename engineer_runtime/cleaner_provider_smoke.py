@@ -6,11 +6,12 @@ import argparse
 import json
 import os
 from agents.engineer_agents.cleaning_planner_agent import CleaningPlannerAgent
+from llm import CHAT_PROVIDERS
 
 
 def smoke(cases=1):
-    if os.getenv("MODEL_PROVIDER", "").strip().lower() not in {"ollama", "huggingface"}:
-        raise ValueError("Set MODEL_PROVIDER to ollama or huggingface")
+    if os.getenv("MODEL_PROVIDER", "").strip().lower() not in CHAT_PROVIDERS:
+        raise ValueError("Set MODEL_PROVIDER to one of " + ", ".join(CHAT_PROVIDERS))
     if not 1 <= cases <= 3:
         raise ValueError("Use one to three synthetic cases")
     profiles = [

@@ -1,5 +1,5 @@
 from typing import Dict, Any, Optional
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 
 class MermaidAIAgent:
@@ -16,7 +16,7 @@ class MermaidAIAgent:
     ):
         self.context = context
         self.rag_context = rag_context or ""
-        self.llm = OpenAIClient(model=model) if model else OpenAIClient()
+        self.llm = get_client(model=model)
 
     def run(self) -> Dict[str, Any]:
         prompt = self._build_prompt()

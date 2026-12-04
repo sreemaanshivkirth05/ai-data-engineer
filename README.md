@@ -88,9 +88,25 @@ In a separate terminal:
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000. Without Ollama, set `MODEL_PROVIDER=deterministic` to run the cleaner's rules-based planner. With the default `MODEL_PROVIDER=ollama`, unavailable local inference falls back to deterministic planning.
+Open http://127.0.0.1:8000.
 
-For explicit Hugging Face planning, set `MODEL_PROVIDER=huggingface` and `HF_TOKEN`. That option sends sanitized column metadata to the selected remote provider. Other legacy agents may still have separate model dependencies.
+### Choosing a model
+
+One setting, `MODEL_PROVIDER` in `.env`, decides which model every feature uses
+— cleaning, analysis and architecture alike:
+
+| Value | What it needs | Notes |
+| --- | --- | --- |
+| `gemini` (default) | `GEMINI_API_KEY` | Free tier, no card. Key from [AI Studio](https://aistudio.google.com/apikey). |
+| `openai` | `OPENAI_API_KEY` | Paid. |
+| `ollama` | Ollama running locally | Nothing leaves your machine. |
+| `huggingface` | `HF_TOKEN` | Hosted inference. |
+| `deterministic` | nothing | No model at all. |
+
+With `deterministic`, cleaning runs on its own rules and needs no key or
+network. Analysis and architecture need a model and will tell you so rather
+than failing quietly. Remote providers receive sanitized column metadata only;
+raw cell values and your free-text requirements never leave the planner.
 
 ## Phase 2A/2B — honest results and semantic column evidence
 

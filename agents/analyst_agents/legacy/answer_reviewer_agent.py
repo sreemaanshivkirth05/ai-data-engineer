@@ -1,6 +1,6 @@
 from typing import Any, Dict, Optional
 
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 
 class AnswerReviewerAgent:
@@ -10,7 +10,7 @@ class AnswerReviewerAgent:
     """
 
     def __init__(self, model: Optional[str] = None):
-        self.llm = OpenAIClient(model=model) if model else OpenAIClient()
+        self.llm = get_client(model=model)
 
     def run(
         self,

@@ -1,10 +1,10 @@
 from typing import Dict, Any
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 class SchemaContractAgent:
     def __init__(self, dataset_profile: Dict[str, Any]):
         self.dataset_profile = dataset_profile
-        self.llm = OpenAIClient()
+        self.llm = get_client()
 
     def run(self) -> Dict[str, Any]:
         prompt = self._build_prompt()

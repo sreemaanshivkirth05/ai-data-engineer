@@ -14,7 +14,7 @@ class OpenAIClient(LLMClient):
         self.client = OpenAI(api_key=api_key)
         self.model = model
 
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str, max_tokens: int = 4096) -> str:
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
@@ -31,7 +31,8 @@ class OpenAIClient(LLMClient):
                     "content": prompt
                 }
             ],
-            temperature=0.3
+            temperature=0.3,
+            max_completion_tokens=max_tokens,
         )
 
         content = response.choices[0].message.content

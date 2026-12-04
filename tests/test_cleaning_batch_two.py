@@ -90,7 +90,7 @@ class PlannerSafetyTests(unittest.TestCase):
 
     def test_default_never_initializes_provider(self):
         with patch.dict(os.environ, {"MODEL_PROVIDER": "huggingface"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.HuggingFaceClient") as client:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as client:
                 plan = CleaningPlannerAgent().run(self.profile, "private instructions")
         client.assert_not_called()
         self.assertEqual(plan["planner_status"]["reason"], "ai_not_enabled")
@@ -98,7 +98,7 @@ class PlannerSafetyTests(unittest.TestCase):
 
     def _run_mock(self, response=None, error=None):
         with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.OllamaClient") as mock:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as mock:
                 mock.return_value.generate.return_value = response
                 mock.return_value.generate.side_effect = error
                 plan = CleaningPlannerAgent(allow_ai=True).run(self.profile, "SECRET INSTRUCTIONS")
@@ -166,7 +166,7 @@ class BatchTwoUiTests(unittest.TestCase):
     def test_opt_in_provider_failure_is_visible(self):
         client = TestClient(app)
         with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.OllamaClient") as model:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as model:
                 model.return_value.generate.side_effect = requests.Timeout("private")
                 response = client.post("/clean", files={
                     "dataset": ("timeout.csv", b"region,amount\nNorth,10\nSouth,20\n", "text/csv")

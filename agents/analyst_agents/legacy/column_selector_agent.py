@@ -1,5 +1,5 @@
 import json
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 
 class ColumnSelectorAgent:
@@ -19,7 +19,7 @@ class ColumnSelectorAgent:
     """
 
     def __init__(self):
-        self.llm = OpenAIClient()
+        self.llm = get_client()
 
     def run(self, question, column_profiles, dataset_context=None):
         """

@@ -2,7 +2,7 @@ from datetime import datetime
 import os
 from typing import Dict, Any
 
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 from agents.engineer_agents.dataset_profiler import DatasetProfilerAgent
 
@@ -73,7 +73,7 @@ def run_full_pipeline(
     log("Starting Unified Multi-Agent AI Data Platform Pipeline")
     ensure_output_dirs()
 
-    design_llm = OpenAIClient()
+    design_llm = get_client()
 
     # -----------------------
     # Load optional system files

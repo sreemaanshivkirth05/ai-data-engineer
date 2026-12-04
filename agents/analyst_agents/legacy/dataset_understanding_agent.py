@@ -1,6 +1,6 @@
 import json
 import pandas as pd
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 
 class DatasetUnderstandingAgent:
@@ -17,7 +17,7 @@ class DatasetUnderstandingAgent:
     """
 
     def __init__(self):
-        self.llm = OpenAIClient()
+        self.llm = get_client()
 
     def run(self, df):
         """

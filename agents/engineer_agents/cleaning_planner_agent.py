@@ -7,8 +7,7 @@ import threading
 import time
 from queue import Queue, Empty
 
-from llm.huggingface_client import HuggingFaceClient
-from llm.ollama_client import OllamaClient
+from llm import CHAT_PROVIDERS, get_client, provider_name
 from engineer_runtime.cleaning_policy import is_identifier
 
 logger = logging.getLogger(__name__)
@@ -63,7 +62,7 @@ def _reject_constant(value):
 
 class CleaningPlannerAgent:
     def __init__(self, allow_ai=False):
-        self.provider = os.getenv("MODEL_PROVIDER", "ollama").lower().strip()
+        self.provider = provider_name()
         self.allow_ai = bool(allow_ai)
         self.llm = None  # Lazy initialization: no credentials/network needed by default.
 
@@ -100,9 +99,9 @@ class CleaningPlannerAgent:
         reason = "ai_not_enabled"
         diagnostic = "not_requested"
         if self.allow_ai:
-            if self.provider in {"ollama", "huggingface"}:
+            if self.provider in CHAT_PROVIDERS:
                 try:
-                    self.llm = HuggingFaceClient() if self.provider == "huggingface" else OllamaClient()
+                    self.llm = get_client()
                     prompt = self._build_prompt(dataset_profile, business_requirements)
                     response = self._clean_response(self._generate_bounded(prompt))
                     plan = json.loads(response, object_pairs_hook=_unique_object,

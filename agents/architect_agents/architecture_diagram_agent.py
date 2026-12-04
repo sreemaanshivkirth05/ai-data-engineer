@@ -1,10 +1,10 @@
 from typing import Dict, Any
-from llm.openai_client import OpenAIClient
+from llm import get_client
 
 class ArchitectureDiagramAgent:
     def __init__(self, context: Dict[str, Any]):
         self.context = context
-        self.llm = OpenAIClient()
+        self.llm = get_client()
 
     def run(self) -> Dict[str, Any]:
         prompt = self._build_prompt()
