@@ -2,12 +2,14 @@ import os
 from dotenv import load_dotenv
 from huggingface_hub import InferenceClient
 
+from .base import LLMClient
+
 load_dotenv()
 
 
-class HuggingFaceClient:
-    def __init__(self):
-        self.model_id = os.getenv("HF_MODEL_ID", "Qwen/Qwen2.5-7B-Instruct")
+class HuggingFaceClient(LLMClient):
+    def __init__(self, model=None):
+        self.model_id = model or os.getenv("HF_MODEL_ID", "Qwen/Qwen2.5-7B-Instruct")
         self.api_key = os.getenv("HF_TOKEN")
 
         if not self.api_key:

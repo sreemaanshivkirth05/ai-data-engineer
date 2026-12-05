@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Your account · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A; --panel:#161D26; --line:#2A3441;
+    --text:#E8EDF3; --muted:#8E9CAD; --verified:#4DA3FF; --danger:#F2717B;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--ink); color:var(--text); font-family:var(--ui);
+        -webkit-font-smoothing:antialiased; }
+  .wrap{ max-width:660px; margin:0 auto; padding:48px 24px 80px; }
+  .back{ display:inline-block; color:var(--muted); font-size:14px; text-decoration:none; margin-bottom:34px; }
+  .back:hover{ color:var(--text); }
+  h1{ font-size:30px; font-weight:620; letter-spacing:-0.025em; margin:0 0 30px; }
+  h2{ font-size:16.5px; font-weight:580; letter-spacing:-0.015em; margin:0 0 16px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:10px;
+         padding:24px; margin-bottom:22px; }
+  dl{ margin:0; display:grid; grid-template-columns:auto 1fr; gap:12px 20px; font-size:14.5px; }
+  dt{ color:var(--muted); }
+  dd{ margin:0; font-family:var(--data); font-size:13.5px; word-break:break-all; }
+  form{ display:flex; flex-direction:column; gap:17px; }
+  label{ display:block; font-size:13.5px; font-weight:550; margin-bottom:7px; }
+  input{ width:100%; padding:12px 14px; background:var(--ink); color:var(--text);
+         border:1px solid var(--line); border-radius:7px; font-size:15px; font-family:inherit; }
+  input:focus-visible{ outline:none; border-color:var(--verified);
+                       box-shadow:0 0 0 3px rgba(77,163,255,.22); }
+  button{ padding:12.5px 20px; border:0; border-radius:7px; font-family:inherit;
+          font-size:15px; font-weight:600; cursor:pointer; }
+  .primary{ background:var(--verified); color:#06101C; }
+  .primary:hover{ background:#67B2FF; }
+  .quiet{ background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .quiet:hover{ color:var(--text); border-color:var(--muted); }
+  .msg{ padding:13px 15px; border-radius:7px; font-size:14.5px; line-height:1.5; margin-bottom:20px; }
+  .msg.bad{ background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34); color:#FFD2D6; }
+  .msg.good{ background:rgba(77,163,255,.1); border:1px solid rgba(77,163,255,.34); color:#CDE6FF; }
+  .note{ color:var(--muted); font-size:13.5px; line-height:1.55; margin:14px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/studio/">Back to the Studio</a>
+  <h1>Your account</h1>
+
+  {% if error %}<div class="msg bad" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="msg good" role="status">{{ notice }}</div>{% endif %}
+
+  <div class="card">
+    <h2>Signed in as</h2>
+    <dl>
+      <dt>Email</dt><dd>{{ account.email }}</dd>
+      <dt>Account id</dt><dd>{{ account.id }}</dd>
+    </dl>
+    <p class="note">Your datasets, cleaning runs, approvals and reports belong to
+       this account alone. No other account can read or act on them.</p>
+  </div>
+
+  <div class="card">
+    <h2>Change your password</h2>
+    <form method="post" action="/account/password" novalidate>
+      <div>
+        <label for="current_password">Current password</label>
+        <input id="current_password" name="current_password" type="password"
+               autocomplete="current-password" required>
+      </div>
+      <div>
+        <label for="new_password">New password <span style="font-weight:400;color:var(--muted)">— at least 10 characters</span></label>
+        <input id="new_password" name="new_password" type="password"
+               autocomplete="new-password" required>
+      </div>
+      <div>
+        <label for="confirm_password">Confirm new password</label>
+        <input id="confirm_password" name="confirm_password" type="password"
+               autocomplete="new-password" required>
+      </div>
+      <button class="primary" type="submit">Change password</button>
+    </form>
+    <p class="note">Changing your password signs out every other device
+       currently using this account.</p>
+  </div>
+
+  <div class="card">
+    <h2>Sign out</h2>
+    <form method="post" action="/logout">
+      <button class="quiet" type="submit">Sign out of this device</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

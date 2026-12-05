@@ -57,7 +57,7 @@ class ProviderDiagnosticTests(unittest.TestCase):
         import json
         valid = json.dumps({"issues": [], "cleaning_steps": [], "validation_checks": []})
         with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.OllamaClient") as provider:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as provider:
                 provider.return_value.generate.return_value = valid
                 result = smoke(3)
                 self.assertTrue(result["passed"])
@@ -74,7 +74,7 @@ class ProviderDiagnosticTests(unittest.TestCase):
         import json
         import requests
         with patch.dict(os.environ, {"MODEL_PROVIDER": "huggingface"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.HuggingFaceClient") as provider:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as provider:
                 provider.return_value.generate.return_value = json.dumps({"issues":[],"cleaning_steps":[],"validation_checks":[]})
                 self.assertTrue(smoke()["passed"])
                 response = requests.Response()

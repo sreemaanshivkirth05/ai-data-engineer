@@ -107,8 +107,19 @@ class StudioAccessTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/clean/jobs", auth=self.analyst).json()["jobs"], [])
 
     def test_unconfigured_production_denied(self):
-        with patch.dict(os.environ, {"ENVIRONMENT":"production", "CLEANER_AUTH_ACCOUNTS":""}):
-            self.assertEqual(self.client.get("/api/studio/overview").status_code, 503)
+        """Production never answers an unauthenticated request with data.
+
+        This used to be a 503: with no Basic accounts configured there was no
+        way to sign in, so the only safe answer was that the service was
+        unavailable. Now there is a login form, so the same refusal is a 401
+        pointing at it. What matters, and is asserted here, is that no data
+        comes back and the caller is told to sign in.
+        """
+        with patch.dict(os.environ, {"ENVIRONMENT": "production", "CLEANER_AUTH_ACCOUNTS": ""}):
+            reply = self.client.get("/api/studio/overview")
+        self.assertEqual(reply.status_code, 401)
+        self.assertEqual(reply.json()["login_url"], "/login")
+        self.assertNotIn("latest_cleaning_run", reply.text)
 
 
 if __name__ == "__main__":

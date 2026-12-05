@@ -60,6 +60,23 @@ def _result(rule, title, column, checked, valid, missing, invalid_positions, **e
     }
 
 
+def _conforms(exact, p, s):
+    """Whether a decimal fits DECIMAL(p, s) without rounding."""
+    if exact is None:
+        return False
+    fractional = max(0, -exact.as_tuple().exponent)
+    integer = max(0, exact.adjusted() + 1) if exact else 0
+    return fractional <= s and integer <= p - s
+
+
+def _shortest_decimal(value):
+    """The decimal a float round-trips through: 19.99, not 19.9899999..."""
+    try:
+        return Decimal(repr(float(value)))
+    except (ValueError, ArithmeticError, TypeError):
+        return None
+
+
 def _decimal(value):
     """Use exact represented values, never round binary floats to a decimal."""
     if isinstance(value, bool):
@@ -100,7 +117,14 @@ def evaluate_decimal(frame, column="", precision="", scale=""):
             integer = max(0, exact.adjusted() + 1) if exact else 0
             fits = fractional <= s and integer <= p - s
         if not fits and isinstance(value, numbers.Real) and not isinstance(value, numbers.Integral):
+            # A binary float cannot prove an exact decimal: from_float(19.99)
+            # carries 50 fractional digits. When its shortest round-tripping
+            # form does conform, the value is unverifiable rather than in
+            # breach, so report it separately instead of as a violation.
             unverified += 1
+            if _conforms(_shortest_decimal(value), p, s):
+                checked -= 1
+                continue
         if fits:
             valid += 1
         elif len(invalid) < 5:
@@ -168,9 +192,13 @@ def evaluate_missing(frame, column="", placeholders_json="", required=False):
         if required and (is_null or is_placeholder):
             if len(invalid) < 5:
                 invalid.append(row)
-        else:
+        elif not is_null:
             valid += 1
-    return _result("missing-v1", "Missing-value policy check", column, len(series), valid, nulls, invalid,
+    # Keep checked = valid + invalid. When values are optional, a null is not
+    # something this rule checked, so counting it as both "checked" and
+    # "conforming" alongside "missing" made the four numbers contradict.
+    checked = len(series) if required else len(series) - nulls
+    return _result("missing-v1", "Missing-value policy check", column, checked, valid, nulls, invalid,
                    detail="Required values" if required else "Missing values permitted",
                    candidate_rows=placeholders, placeholder_rows=placeholders,
                    undeclared_blank_rows=blanks, required=bool(required),

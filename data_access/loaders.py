@@ -83,17 +83,45 @@ def _flatten_json_records(obj: Any) -> Tuple[pd.DataFrame, Dict[str, Any], List[
     raise ValueError("Could not parse JSON into a tabular structure.")
 
 
+def _is_nested_value(value) -> bool:
+    """Detect container cells that cannot survive a flat export.
+
+    Parquet list columns arrive as numpy arrays rather than Python lists, so a
+    type-only check against list/dict/tuple/set lets them through and they are
+    later written to CSV as an unrecoverable repr such as "[1 2]".
+    """
+    if isinstance(value, (list, dict, tuple, set)):
+        return True
+    return hasattr(value, "__len__") and not isinstance(value, (str, bytes, bytearray))
+
+
 def _check_column_labels(labels) -> None:
     if not labels:
         raise ValueError("Dataset must contain a header row.")
     text_labels = [str(x) for x in labels]
-    if any(x.strip() == "" or x.lower().startswith("unnamed:") for x in text_labels):
-        raise ValueError("Dataset contains an empty or unnamed column label.")
+    blank = [str(i + 1) for i, x in enumerate(text_labels)
+             if x.strip() == "" or x.lower().startswith("unnamed:")]
+    if blank:
+        raise ValueError(
+            "Dataset contains an empty or unnamed column label at position "
+            + ", ".join(blank)
+            + ". Give the column a name, or drop it — pandas writes this when a "
+              "DataFrame is saved with to_csv() without index=False."
+        )
     # Avoid ambiguity in case-insensitive consumers or names differing only
     # by whitespace while retaining the original header spelling.
     normalized = [x.strip().casefold() for x in text_labels]
     if len(set(normalized)) != len(normalized):
-        raise ValueError("Duplicate column labels require explicit resolution (including case variants).")
+        seen, repeated = set(), []
+        for label in normalized:
+            if label in seen and label not in repeated:
+                repeated.append(label)
+            seen.add(label)
+        raise ValueError(
+            "Duplicate column labels require explicit resolution (including case "
+            "variants): " + ", ".join(repeated[:5])
+            + ". Rename each to a distinct name before importing."
+        )
 
 
 _NUMERIC_LEXEME = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
@@ -219,30 +247,35 @@ def _guard_excel_formatted_identifiers(path, sheet_name, headers):
         return
     from openpyxl import load_workbook
 
-    protected_indices = [
-        (index, label) for index, label in enumerate(headers, start=1)
-        if is_identifier(label)
-    ]
-    if not protected_indices:
+    columns = list(enumerate(headers, start=1))
+    if not columns:
         return
     workbook = load_workbook(path, read_only=True, data_only=False)
     try:
         sheet = workbook[sheet_name]
-        for index, label in protected_indices:
-            for row in sheet.iter_rows(
-                min_row=2, min_col=index, max_col=index
-            ):
+        for index, label in columns:
+            identifier = is_identifier(label)
+            for row in sheet.iter_rows(min_row=2, min_col=index, max_col=index):
                 cell = row[0]
+                if cell.data_type != "n" or not isinstance(cell.value, (int, float)):
+                    continue
                 number_format = str(cell.number_format or "").split(";")[0].strip()
-                if (
-                    cell.data_type == "n"
-                    and isinstance(cell.value, (int, float))
-                    and re.fullmatch(r"0{2,}", number_format)
-                ):
+                # Leading zeros that live only in the cell style are lost in any
+                # column, not just one whose name looks like an identifier.
+                if re.fullmatch(r"0{2,}", number_format):
                     raise ValueError(
-                        f"Excel identifier column '{label}' has numeric cells "
-                        "with display-only leading zeros; convert IDs to stored "
-                        "text before importing."
+                        f"Excel column '{label}' has numeric cells with "
+                        "display-only leading zeros; convert these values to "
+                        "stored text before importing."
+                    )
+                # Above 2**53 a stored double cannot hold every integer, so
+                # rendering it as text invents digits that were never in the
+                # source while presenting them as exact.
+                if identifier and abs(cell.value) > 2 ** 53:
+                    raise ValueError(
+                        f"Excel identifier column '{label}' stores values too "
+                        "large to keep every digit as a number; convert IDs to "
+                        "stored text before importing."
                     )
     finally:
         workbook.close()
@@ -340,7 +373,7 @@ def load_dataset(path: str, text_encoding: str = "utf-8-sig", budget=None) -> Da
     for column in df.columns:
         series = df[column]
         if pd.api.types.is_object_dtype(series):
-            if series.map(lambda value: isinstance(value, (list, dict, tuple, set))).any():
+            if series.map(_is_nested_value).any():
                 raise ValueError(
                     f"Nested objects or arrays in column '{column}' are not supported; "
                     "flatten source records explicitly before importing."

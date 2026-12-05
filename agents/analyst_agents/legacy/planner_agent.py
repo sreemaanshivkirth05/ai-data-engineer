@@ -1,12 +1,12 @@
 import json
 import re
 from difflib import SequenceMatcher
-from llm.openai_client import OpenAIClient
+from llm import optional_client
 
 
 class PlannerAgent:
     def __init__(self):
-        self.llm = OpenAIClient()
+        self.llm = optional_client()
 
     def run(self, question, columns):
         """
@@ -53,8 +53,13 @@ class PlannerAgent:
 
         prompt = self._build_planner_prompt(question, column_profiles)
 
+        # An empty raw plan makes _validate_plan build the plan from the
+        # question and the column profiles alone, which is what happens
+        # whenever the provider is unavailable.
         raw_plan = {}
         try:
+            if self.llm is None:
+                raise RuntimeError("no model configured")
             response = self.llm.generate(prompt)
             response = response.replace("```json", "").replace("```", "").strip()
             raw_plan = json.loads(response)

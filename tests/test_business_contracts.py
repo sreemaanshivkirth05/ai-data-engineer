@@ -25,12 +25,33 @@ class BusinessContractTests(unittest.TestCase):
         original = frame.copy(deep=True)
         check = evaluate_decimal(frame, "price", "5", "2")
         self.assertEqual(check["valid_rows"], 4)
-        self.assertEqual(check["invalid_rows"], 4)
+        # Row 9 is the float 19.99, whose binary expansion carries 50
+        # fractional digits. It is not provably DECIMAL(5,2) and not provably
+        # in breach either, so it is counted once as unverifiable and left out
+        # of both the conforming and the violating totals. Rows 2, 3 and 5
+        # ("1000.00" exceeding precision, "1.234" exceeding scale and the
+        # unparseable "NaN") remain genuine violations.
+        self.assertEqual(check["invalid_rows"], 3)
         self.assertEqual(check["missing_rows"], 1)
         self.assertEqual(check["unverified_numeric_rows"], 1)
-        self.assertEqual(check["example_invalid_rows"], [2, 3, 5, 9])
+        self.assertEqual(check["example_invalid_rows"], [2, 3, 5])
+        self.assertEqual(check["checked_rows"],
+                         check["valid_rows"] + check["invalid_rows"])
         self.assertFalse(check["changes_applied"])
         pd.testing.assert_frame_equal(frame, original)
+
+    def test_float_that_cannot_round_to_scale_is_still_a_violation(self):
+        """Unverifiable must not become a loophole for real breaches."""
+        check = evaluate_decimal(pd.DataFrame({"price": [0.125]}), "price", "5", "2")
+        self.assertEqual(check["status"], "violations")
+        self.assertEqual(check["invalid_rows"], 1)
+        self.assertEqual(check["example_invalid_rows"], [1])
+
+    def test_conforming_float_column_is_not_reported_as_violating(self):
+        check = evaluate_decimal(pd.DataFrame({"price": [0.1, 0.25, 1.5]}), "price", "10", "2")
+        self.assertEqual(check["status"], "valid")
+        self.assertEqual(check["invalid_rows"], 0)
+        self.assertEqual(check["unverified_numeric_rows"], 1)
 
     def test_decimal_zero_and_boundary(self):
         frame = pd.DataFrame({"price": ["0.00", "0.99", "1.00", "-0.99"]})

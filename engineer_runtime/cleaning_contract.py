@@ -67,6 +67,12 @@ def build_cleaning_run_status(result):
         "source_warnings": [str(warning) for warning in (result.get("source_warnings") or [])][:8],
         "review_required_steps": pending,
         "reviewable_steps": int(summary.get("reviewable_steps", 0)),
+        "declined_corrections": [
+            {"action": str(item.get("action") or ""), "column": str(item.get("column") or ""),
+             "reason": str(item.get("reason") or "")[:300],
+             "candidate_cells": item.get("candidate_cells")}
+            for item in (result.get("declined_corrections") or [])[:20]
+        ],
         "approved_steps": 0,
         "approved_cells": 0,
         "policy_version": "review-rules-v2",

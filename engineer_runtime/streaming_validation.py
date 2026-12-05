@@ -18,6 +18,14 @@ _SCAN_SLOT = threading.BoundedSemaphore(1)
 NUMERIC = re.compile(r"^[+-]?[0-9]+(?:\.[0-9]+)?$")
 
 
+def _parse_keys(keys_json):
+    """Parse declared keys, reporting malformed input in our own words."""
+    try:
+        return json.loads(keys_json or "[]")
+    except ValueError:
+        raise ValueError("Keys must be a JSON array of up to eight distinct column names") from None
+
+
 def streaming_limits():
     return {
         "file_bytes": min(int(os.getenv("CLEANER_STREAM_MAX_BYTES", str(256 * 1024 * 1024))), int(os.getenv("MAX_UPLOAD_BYTES", str(100 * 1024 * 1024)))),
@@ -57,7 +65,7 @@ def _scan_delimited(path, report_path, *, separator=",", encoding="utf-8-sig",
         raise ValueError("Streaming upload exceeds file-size limit")
     if separator not in {",", ";", "\t", "|"} or encoding not in {"utf-8-sig", "latin-1"}:
         raise ValueError("Unsupported separator or encoding")
-    keys = json.loads(keys_json or "[]")
+    keys = _parse_keys(keys_json)
     if not isinstance(keys, list) or len(keys) > 8 or any(not isinstance(k, str) or not k for k in keys) or len(set(keys)) != len(keys):
         raise ValueError("Keys must be a JSON array of up to eight distinct column names")
     low, high = _bound(minimum), _bound(maximum)

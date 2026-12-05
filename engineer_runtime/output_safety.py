@@ -24,12 +24,21 @@ def is_formula_risk(value):
 
 
 def spreadsheet_formula_columns(frame):
-    """Return only field names, never sensitive source values."""
+    """Return only field names, never sensitive source values.
+
+    A header is written into the same sheet as the values, so a formula-like
+    column label is executed just as readily as a formula-like cell.
+    """
     flagged = []
     for column in frame.columns:
+        if is_formula_risk(str(column)):
+            flagged.append(str(column))
+            continue
         series = frame[column]
         if pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series):
-            if series.map(is_formula_risk).any():
+            # A Categorical of strings reports as a string dtype but does not
+            # support .any(); compare as plain objects instead.
+            if bool(series.astype(object).map(is_formula_risk).any()):
                 flagged.append(str(column))
     return flagged
 

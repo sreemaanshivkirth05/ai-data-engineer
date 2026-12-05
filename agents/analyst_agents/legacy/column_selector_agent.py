@@ -1,5 +1,5 @@
 import json
-from llm.openai_client import OpenAIClient
+from llm import optional_client
 
 
 class ColumnSelectorAgent:
@@ -19,7 +19,7 @@ class ColumnSelectorAgent:
     """
 
     def __init__(self):
-        self.llm = OpenAIClient()
+        self.llm = optional_client()
 
     def run(self, question, column_profiles, dataset_context=None):
         """
@@ -49,6 +49,11 @@ class ColumnSelectorAgent:
             return column_profiles
 
         prompt = self._build_prompt(question, compact_schema, dataset_context)
+
+        if self.llm is None:
+            # Without a model the question cannot be narrowed to a subset,
+            # so every column stays in play. Less sharp, still correct.
+            return column_profiles
 
         try:
             response = self.llm.generate(prompt)

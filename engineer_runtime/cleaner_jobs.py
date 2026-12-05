@@ -6,6 +6,7 @@ a stale worker cannot publish over a newer attempt.
 """
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -16,6 +17,8 @@ from pathlib import Path
 from engineer_runtime.streaming_validation import scan_delimited
 from engineer_runtime.streaming_corrections import preview_corrections, digest_file
 from engineer_runtime.studio_access import approval_permitted, actor_label
+
+logger = logging.getLogger(__name__)
 
 
 class Cancelled(Exception):
@@ -190,13 +193,22 @@ def cancel(owner, ident):
             conn.execute("UPDATE jobs SET state='cancelled',stage='cancelled',cancel=1,updated=? WHERE id=?", (time.time(), ident))
         elif row["state"] == "running":
             conn.execute("UPDATE jobs SET cancel=1,updated=? WHERE id=?", (time.time(), ident))
+        else:
+            # Already finished: nothing to cancel. Returning the row here made
+            # the caller answer 303 and tell the user it had been cancelled.
+            return None
         return _public(conn.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone())
+
+
+def _lease_seconds():
+    """How long a worker may go without reporting progress before reclaim."""
+    return max(30, min(3600, int(os.getenv("CLEANER_JOB_TIMEOUT_SECONDS", "600"))))
 
 
 def claim():
     now = time.time()
     lease = uuid.uuid4().hex
-    timeout = max(30, min(3600, int(os.getenv("CLEANER_JOB_TIMEOUT_SECONDS", "600"))))
+    timeout = _lease_seconds()
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("""UPDATE jobs SET state=CASE WHEN cancel=1 THEN 'cancelled' WHEN attempt>=3 THEN 'failed' ELSE 'queued' END,
@@ -221,10 +233,16 @@ def checkpoint(job, stage, rows):
             raise LeaseLost()
         if row["cancel"]:
             raise Cancelled()
-        if time.time() >= row["deadline"]:
+        now = time.time()
+        if now >= row["deadline"]:
             raise TimeoutError("Scan deadline exceeded")
-        conn.execute("UPDATE jobs SET stage=?,rows=?,updated=? WHERE id=? AND lease=?",
-                     (stage, rows, time.time(), job["id"], job["lease"]))
+        # Renew on every heartbeat. A fixed deadline set at claim time killed
+        # healthy jobs that simply ran longer than the timeout, and because the
+        # worker failed them itself the documented attempt/retry never engaged.
+        # Expiry now means "this worker stopped reporting", which is what the
+        # reclaim path in claim() is for.
+        conn.execute("UPDATE jobs SET stage=?,rows=?,updated=?,deadline=? WHERE id=? AND lease=?",
+                     (stage, rows, now, now + _lease_seconds(), job["id"], job["lease"]))
 
 
 def finish(job, state, result=None, report=None, error=None):
@@ -241,6 +259,24 @@ def finish(job, state, result=None, report=None, error=None):
                      WHERE id=? AND lease=?""", (state,state,json.dumps(result) if result is not None else None,
                      report,error,time.time(),job["id"],job["lease"]))
         return state == "succeeded"
+
+
+def _finish_safely(job, state, **fields):
+    """Record a terminal state without letting a database error kill the worker.
+
+    claim() allows one running scan across all workers, so a worker that dies
+    inside its own failure handler leaves the job in 'running' and stalls every
+    queued job until the lease expires.
+    """
+    for attempt in range(3):
+        try:
+            return finish(job, state, **fields)
+        except sqlite3.Error:
+            if attempt == 2:
+                # Leave it to lease expiry rather than taking the worker down.
+                logger.warning("Could not record terminal job state; leaving it to lease expiry")
+                return False
+            time.sleep(0.5 * (attempt + 1))
 
 
 def run_once():
@@ -271,16 +307,16 @@ def run_once():
         checkpoint(job, "publishing", result["rows"])
         success = finish(job, "succeeded", result=result, report=str(report))
     except SourceChanged:
-        finish(job, "failed", error="Source verification failed. Upload the original file as a new scan.")
+        _finish_safely(job, "failed", error="Source verification failed. Upload the original file as a new scan.")
     except Cancelled:
-        finish(job, "cancelled")
+        _finish_safely(job, "cancelled")
     except LeaseLost:
         pass
     except TimeoutError:
-        finish(job, "failed", error="Scan deadline exceeded")
+        _finish_safely(job, "failed", error="Scan deadline exceeded")
     except Exception as exc:
         # Avoid exposing paths, values or untrusted exception messages.
-        finish(job, "failed", error="Scan rejected; check file format, rules and resource limits (" + type(exc).__name__ + ")")
+        _finish_safely(job, "failed", error="Scan rejected; check file format, rules and resource limits (" + type(exc).__name__ + ")")
     finally:
         if not success:
             report.unlink(missing_ok=True)
@@ -297,5 +333,11 @@ if __name__ == "__main__":
         run_once()
     else:
         while True:
-            if not run_once():
+            try:
+                idle = not run_once()
+            except Exception:
+                # One poisoned job must not end the worker process.
+                logger.exception("Worker iteration failed; continuing")
+                idle = True
+            if idle:
                 time.sleep(1)

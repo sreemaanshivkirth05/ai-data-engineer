@@ -7,8 +7,7 @@ import threading
 import time
 from queue import Queue, Empty
 
-from llm.huggingface_client import HuggingFaceClient
-from llm.ollama_client import OllamaClient
+from llm import CHAT_PROVIDERS, get_client, provider_name
 from engineer_runtime.cleaning_policy import is_identifier
 
 logger = logging.getLogger(__name__)
@@ -30,6 +29,24 @@ def _is_protected_id_column(col_name, semantic_type, unique_ratio=0):
     return is_identifier(col_name) or semantic_type == "id"
 
 
+def _is_row_index(dataset_profile, column):
+    """A whole-number column with one distinct value per row counts positions.
+
+    Clipping or rescaling a position counter is meaningless, so such a
+    suggestion is dropped rather than shown as deferred work.
+    """
+    profile_list = ((dataset_profile or {}).get("columns")
+                    or (dataset_profile or {}).get("column_profiles") or [])
+    for profile in profile_list:
+        if str(profile.get("name")) != str(column):
+            continue
+        if not str(profile.get("dtype", "")).startswith(("int", "Int")):
+            return False
+        rows = int(dataset_profile.get("row_count") or 0)
+        return rows > 1 and int(profile.get("unique_count") or 0) >= rows
+    return False
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -45,7 +62,7 @@ def _reject_constant(value):
 
 class CleaningPlannerAgent:
     def __init__(self, allow_ai=False):
-        self.provider = os.getenv("MODEL_PROVIDER", "ollama").lower().strip()
+        self.provider = provider_name()
         self.allow_ai = bool(allow_ai)
         self.llm = None  # Lazy initialization: no credentials/network needed by default.
 
@@ -82,9 +99,9 @@ class CleaningPlannerAgent:
         reason = "ai_not_enabled"
         diagnostic = "not_requested"
         if self.allow_ai:
-            if self.provider in {"ollama", "huggingface"}:
+            if self.provider in CHAT_PROVIDERS:
                 try:
-                    self.llm = HuggingFaceClient() if self.provider == "huggingface" else OllamaClient()
+                    self.llm = get_client()
                     prompt = self._build_prompt(dataset_profile, business_requirements)
                     response = self._clean_response(self._generate_bounded(prompt))
                     plan = json.loads(response, object_pairs_hook=_unique_object,
@@ -200,6 +217,8 @@ class CleaningPlannerAgent:
                     or len(json.dumps(item["parameters"], allow_nan=False)) > 2048
                     or not short_text(item["reason"])):
                 raise ValueError("Invalid planner step")
+            if item["action"] == "clip_outliers" and _is_row_index(dataset_profile, item["column"]):
+                continue
             if item["action"] == "cast_type":
                 if (set(item["parameters"]) != {"target_type"}
                         or item["parameters"]["target_type"] not in ("number", "datetime", "string")):

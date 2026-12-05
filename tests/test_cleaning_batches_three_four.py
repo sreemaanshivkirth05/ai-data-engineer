@@ -175,9 +175,16 @@ class CorrectionTests(unittest.TestCase):
         self.upload()
         _, fields = self.fields()
         with patch.dict(os.environ, {"ENVIRONMENT": "production"}):
-            reply = self.client.post("/clean/review/apply", data={**fields, "confirm": "yes"})
-            self.assertEqual(reply.status_code, 409)
-            self.assertIn("Approvals disabled", reply.text)
+            # An anonymous approval in production is now turned away at the
+            # door and sent to sign in, rather than reaching the route and
+            # being refused there. Either way nothing is applied; asserting
+            # the redirect itself keeps the test honest about which happens.
+            reply = self.client.post("/clean/review/apply", data={**fields, "confirm": "yes"},
+                                     follow_redirects=False)
+            self.assertEqual(reply.status_code, 303)
+            self.assertTrue(reply.headers["location"].startswith("/login"))
+        self.assertFalse(
+            self.client.get("/api/studio/overview").json()["latest_cleaning_run"]["changes_applied"])
 
     def test_expired_approval_is_rejected(self):
         self.upload()
@@ -202,7 +209,7 @@ class DeadlineTests(unittest.TestCase):
             release.wait(3)
             return "{}"
         with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama", "CLEANER_AI_DEADLINE_SECONDS": "0.02"}):
-            with patch("agents.engineer_agents.cleaning_planner_agent.OllamaClient") as provider:
+            with patch("agents.engineer_agents.cleaning_planner_agent.get_client") as provider:
                 provider.return_value.generate.side_effect = slow
                 start = time.monotonic()
                 try:

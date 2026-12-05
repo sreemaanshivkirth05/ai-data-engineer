@@ -997,12 +997,15 @@
             overflow:hidden;
         }
 
+        /* Theme tokens, not fixed light values: a hardcoded white gradient
+           here painted over every collapsible header on the dark theme, and
+           the more specific rules that set light text left it unreadable. */
         summary{
             cursor:pointer;
             padding:16px 18px;
             font-weight:900;
-            color:#111827;
-            background:linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            color:var(--text);
+            background:var(--card);
         }
 
         .empty-state{

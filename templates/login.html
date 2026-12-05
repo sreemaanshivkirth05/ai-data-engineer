@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{% if mode == 'signup' %}Create an account{% else %}Sign in{% endif %} · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A;
+    --panel:#161D26;
+    --raised:#1C242F;
+    --line:#2A3441;
+    --text:#E8EDF3;
+    --muted:#8E9CAD;
+    --verified:#4DA3FF;
+    --withheld:#E0A33E;
+    --danger:#F2717B;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; min-height:100%; }
+  body{
+    font-family:var(--ui);
+    background:var(--ink);
+    color:var(--text);
+    -webkit-font-smoothing:antialiased;
+    display:grid;
+    grid-template-columns:minmax(0,46fr) minmax(0,54fr);
+    min-height:100vh;
+  }
+
+  /* ---------- the way in ---------- */
+  .enter{
+    display:flex; flex-direction:column; justify-content:center;
+    padding:56px clamp(28px,5vw,76px);
+    max-width:620px; width:100%; margin-left:auto;
+  }
+  .mark{ display:flex; align-items:baseline; gap:10px; margin-bottom:56px; }
+  .mark svg{ width:26px; height:26px; flex:none; }
+  .mark b{ font-size:17px; font-weight:650; letter-spacing:-0.01em; }
+  .mark span{ font-size:17px; font-weight:400; color:var(--muted); letter-spacing:-0.01em; }
+
+  h1{
+    font-size:clamp(28px,3.4vw,38px); line-height:1.12; font-weight:620;
+    letter-spacing:-0.025em; margin:0 0 12px;
+  }
+  .lede{ color:var(--muted); font-size:15.5px; line-height:1.55; margin:0 0 36px; max-width:46ch; }
+
+  form{ display:flex; flex-direction:column; gap:20px; }
+  label{ display:block; font-size:13.5px; font-weight:550; margin-bottom:7px; }
+  .hint{ font-weight:400; color:var(--muted); }
+  input[type=email],input[type=password]{
+    width:100%; padding:13px 15px;
+    background:var(--panel); color:var(--text);
+    border:1px solid var(--line); border-radius:7px;
+    font-size:15.5px; font-family:inherit;
+    transition:border-color .12s ease, box-shadow .12s ease;
+  }
+  input::placeholder{ color:#5C6977; }
+  input:focus-visible{
+    outline:none; border-color:var(--verified);
+    box-shadow:0 0 0 3px rgba(77,163,255,.22);
+  }
+  button[type=submit]{
+    margin-top:4px; padding:13.5px 20px;
+    background:var(--verified); color:#06101C;
+    border:0; border-radius:7px;
+    font-family:inherit; font-size:15.5px; font-weight:620; letter-spacing:-0.01em;
+    cursor:pointer; transition:background .12s ease;
+  }
+  button[type=submit]:hover{ background:#67B2FF; }
+  button[type=submit]:focus-visible{ outline:2px solid #fff; outline-offset:2px; }
+
+  .notice{
+    display:flex; gap:11px; padding:13px 15px; border-radius:7px;
+    font-size:14.5px; line-height:1.5;
+    background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34);
+    color:#FFD2D6;
+  }
+  .notice svg{ width:17px; height:17px; flex:none; margin-top:2px; stroke:var(--danger); }
+
+  .swap{ margin:34px 0 0; font-size:14.5px; color:var(--muted); }
+  .swap a{ color:var(--text); text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line); }
+  .swap a:hover{ text-decoration-color:var(--verified); }
+
+  /* ---------- the ledger: the product's promise, shown ---------- */
+  .aside{
+    background:
+      radial-gradient(900px 520px at 18% 8%, rgba(77,163,255,.09), transparent 62%),
+      var(--panel);
+    border-left:1px solid var(--line);
+    padding:56px clamp(28px,4.5vw,64px);
+    display:flex; flex-direction:column; justify-content:center;
+  }
+  .aside-head{ font-size:19px; font-weight:580; letter-spacing:-0.02em; margin:0 0 6px; }
+  .aside-sub{ color:var(--muted); font-size:14.5px; line-height:1.55; margin:0 0 28px; max-width:44ch; }
+
+  .ledger{ max-width:520px; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--raised); }
+  .row{ display:grid; grid-template-columns:1fr auto; gap:14px; align-items:start;
+        padding:15px 17px; border-bottom:1px solid var(--line); }
+  .row:last-child{ border-bottom:0; }
+  .col{ font-family:var(--data); font-size:13px; color:var(--text); margin-bottom:5px; }
+  .what{ font-size:13.5px; color:var(--muted); line-height:1.5; }
+  .state{ font-size:11.5px; font-weight:600; padding:4px 9px; border-radius:20px; white-space:nowrap; }
+  .state.hold{ color:#FFDFA8; background:rgba(224,163,62,.14); border:1px solid rgba(224,163,62,.4); }
+  .state.ok{ color:#C9E4FF; background:rgba(77,163,255,.13); border:1px solid rgba(77,163,255,.38); }
+  .state.kept{ color:#A8B6C6; background:rgba(142,156,173,.1); border:1px solid var(--line); }
+
+  .foot{ display:flex; align-items:center; gap:10px; margin-top:22px; color:var(--muted); font-size:13.5px; }
+  .foot svg{ width:16px; height:16px; flex:none; stroke:var(--withheld); }
+
+  @media (max-width:900px){
+    body{ grid-template-columns:1fr; }
+    .enter{ margin:0 auto; order:1; padding:40px 24px 28px; }
+    .aside{ order:2; border-left:0; border-top:1px solid var(--line); padding:36px 24px 48px; }
+    .mark{ margin-bottom:34px; }
+  }
+  @media (prefers-reduced-motion:reduce){ *{ transition:none !important; } }
+</style>
+</head>
+<body>
+
+<main class="enter">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="var(--verified)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/>
+    </svg>
+    <b>Data Quality Studio</b>
+  </div>
+
+  {% if mode == 'signup' %}
+    <h1>Create your account</h1>
+    <p class="lede">Your datasets, findings and approvals stay inside your own
+       account. Nothing is shared with other accounts.</p>
+  {% else %}
+    <h1>Sign in</h1>
+    <p class="lede">Pick up where you left off — your datasets, cleaning runs
+       and reports are waiting.</p>
+  {% endif %}
+
+  {% if error %}
+    <div class="notice" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>
+      <span>{{ error }}</span>
+    </div>
+  {% endif %}
+
+  <form method="post" action="{% if mode == 'signup' %}/signup{% else %}/login{% endif %}" novalidate>
+    <input type="hidden" name="next" value="{{ next }}">
+
+    <div>
+      <label for="email">Work email</label>
+      <input id="email" name="email" type="email" value="{{ email or '' }}"
+             autocomplete="email" required autofocus placeholder="you@company.com">
+    </div>
+
+    <div>
+      <label for="password">Password
+        {% if mode == 'signup' %}<span class="hint">— at least 10 characters</span>{% endif %}
+      </label>
+      <input id="password" name="password" type="password"
+             autocomplete="{% if mode == 'signup' %}new-password{% else %}current-password{% endif %}"
+             required placeholder="{% if mode == 'signup' %}A phrase you will remember{% else %}Your password{% endif %}">
+    </div>
+
+    {% if mode == 'signup' %}
+    <div>
+      <label for="confirm_password">Confirm password</label>
+      <input id="confirm_password" name="confirm_password" type="password"
+             autocomplete="new-password" required placeholder="Type it once more">
+    </div>
+    {% endif %}
+
+    <button type="submit">{% if mode == 'signup' %}Create account{% else %}Sign in{% endif %}</button>
+  </form>
+
+  {% if mode == 'signup' %}
+    <p class="swap">Already have an account? <a href="/login?next={{ next | urlencode }}">Sign in</a></p>
+  {% else %}
+    <p class="swap">No account yet? <a href="/signup?next={{ next | urlencode }}">Create one</a></p>
+  {% endif %}
+</main>
+
+<aside class="aside">
+  <h2 class="aside-head">Nothing is changed without your say-so</h2>
+  <p class="aside-sub">The Studio reads your file, tells you what it found in
+     plain language, and shows you exactly what it proposes to do. You approve
+     it, or you don't.</p>
+
+  <div class="ledger">
+    <div class="row">
+      <div>
+        <div class="col">customer_email</div>
+        <div class="what">1,284 values have spaces around them. Trim them.</div>
+      </div>
+      <span class="state hold">Needs your call</span>
+    </div>
+    <div class="row">
+      <div>
+        <div class="col">order_total</div>
+        <div class="what">Stored as text. Converts to a number exactly, with no value altered.</div>
+      </div>
+      <span class="state ok">Safe to apply</span>
+    </div>
+    <div class="row">
+      <div>
+        <div class="col">zip_code</div>
+        <div class="what">27,876 values would lose a leading zero if read as a number. Kept as text.</div>
+      </div>
+      <span class="state kept">Protected</span>
+    </div>
+    <div class="row">
+      <div>
+        <div class="col">signup_date</div>
+        <div class="what">Three different date formats. Needs one chosen before anything is rewritten.</div>
+      </div>
+      <span class="state hold">Needs your call</span>
+    </div>
+  </div>
+
+  <p class="foot">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M3 12h18"/></svg>
+    Every applied change can be undone, and the original file is never overwritten.
+  </p>
+</aside>
+
+</body>
+</html>

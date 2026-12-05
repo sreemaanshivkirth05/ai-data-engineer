@@ -40,7 +40,12 @@ def retain_inactive(days=30, apply=False, now=None):
     # Protect every reference found in any session, including old reports.
     refs, active_runs = set(), set()
     for path in sessions.glob("*.json"):
-        state = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # Fail closed: an unreadable session may name files still in use,
+            # so treat it as protecting everything rather than nothing.
+            raise ValueError("Session state is unreadable; retention stopped before deleting anything") from None
         for value in _strings(state):
             refs.add(os.path.realpath(value))
             active_runs.add(value)
@@ -60,7 +65,13 @@ def retain_inactive(days=30, apply=False, now=None):
             connection.commit()
         for run_id, record in records:
             files = record.get("retention_files")
-            created = datetime.fromisoformat(record["created_at"]).timestamp()
+            try:
+                created = datetime.fromisoformat(record["created_at"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                # One unreadable record must not abort a run that has already
+                # deleted files, leaving no report of what was removed.
+                result["skipped_runs"] += 1
+                continue
             if not files or run_id in active_runs or created > cutoff or record.get("retired"):
                 result["skipped_runs"] += 1
                 continue
