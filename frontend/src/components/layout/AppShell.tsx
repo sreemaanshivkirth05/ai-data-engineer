@@ -33,15 +33,36 @@ function AccessNote() {
   const { data } = useOverview();
   const access = data?.studio_access;
   if (!access) return <div className="border-t border-line px-4 py-3 text-2xs text-muted">Checking access…</div>;
+
+  // Signing out is a state-changing action, so it is a real form post rather
+  // than a link: a GET that ends a session can be triggered by anything that
+  // prefetches a URL.
   return (
     <div className="border-t border-line px-4 py-3 text-2xs leading-4 text-muted">
       {access.mode === "authenticated" ? (
         <>
           <span className="flex items-center gap-1.5 text-fg"><UserCheck className="size-3" />{access.account}</span>
           <span className="mt-0.5 block">{access.role === "approver" ? "Can approve corrections" : "Read and analyze only"}</span>
+          <div className="mt-2 flex items-center gap-2">
+            <a href="/account" className="underline decoration-line underline-offset-2 hover:text-fg">
+              Account
+            </a>
+            <span aria-hidden>·</span>
+            <form method="post" action="/logout" className="inline">
+              <button type="submit" className="underline decoration-line underline-offset-2 hover:text-fg">
+                Sign out
+              </button>
+            </form>
+          </div>
         </>
       ) : (
-        <>Local workspace · no sign-in<span className="mt-0.5 block">Anyone with this browser session can approve.</span></>
+        <>
+          Local workspace · no sign-in
+          <span className="mt-0.5 block">Anyone with this browser session can approve.</span>
+          <a href="/login" className="mt-2 inline-block underline decoration-line underline-offset-2 hover:text-fg">
+            Sign in
+          </a>
+        </>
       )}
     </div>
   );

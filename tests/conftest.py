@@ -20,3 +20,11 @@ _STORE = tempfile.mkdtemp(prefix="studio-test-users-")
 
 os.environ.setdefault("PRIVATE_USER_DB", os.path.join(_STORE, "users.db"))
 os.environ.setdefault("STUDIO_ALLOW_ANONYMOUS", "true")
+
+# Nothing in the suite may read or write the repository's own private/
+# directory. A test that enqueued a job there filled a real queue whose
+# capacity is shared, so later runs failed for reasons that had nothing to do
+# with the code under test — and the leftovers survived between runs.
+os.environ.setdefault("PRIVATE_CLEANER_JOB_DIR", os.path.join(_STORE, "cleaner_jobs"))
+os.environ.setdefault("PRIVATE_CLEANING_REVIEW_DIR", os.path.join(_STORE, "cleaning_reviews"))
+os.environ.setdefault("PRIVATE_SESSION_DIR", os.path.join(_STORE, "session_state"))

@@ -24,8 +24,12 @@ class StudioJsonApiTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
-        env = patch.dict(os.environ, {"PRIVATE_CLEANING_REVIEW_DIR": root.name,
-                                      "ENVIRONMENT": "development"})
+        env = patch.dict(os.environ, {
+            "PRIVATE_CLEANING_REVIEW_DIR": root.name,
+            # Its own queue: the job queue has a shared capacity, so without
+            # this one test's queued jobs make another test's enqueue fail.
+            "PRIVATE_CLEANER_JOB_DIR": os.path.join(root.name, "jobs"),
+            "ENVIRONMENT": "development"})
         env.start()
         self.addCleanup(env.stop)
         self.client = TestClient(app)

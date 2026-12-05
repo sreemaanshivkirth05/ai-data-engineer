@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
 from architect_runtime import design_dialogue
 from engineer_runtime import auth_routes
+from engineer_runtime.security_headers import SecurityHeadersMiddleware
 from engineer_runtime.cleaning_requests import (
     contract_from_answers, parse_answers, plan_payload, resolve_from_review,
 )
@@ -50,6 +51,10 @@ app.add_middleware(
     https_only=os.getenv("ENVIRONMENT", "").lower() == "production",
     max_age=int(os.getenv("SESSION_MAX_AGE_SECONDS", str(14 * 24 * 3600))),
 )
+# Added last, which in Starlette makes it the outermost layer. That matters:
+# the access middleware answers some requests itself (a 401 on the API, a
+# redirect to the login page), and those responses need the headers too.
+app.add_middleware(SecurityHeadersMiddleware)
 
 templates = Jinja2Templates(directory="templates")
 templates.env.globals["studio_access"] = access_summary
