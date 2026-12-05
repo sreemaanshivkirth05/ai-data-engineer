@@ -88,7 +88,32 @@ In a separate terminal:
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000.
+Open http://127.0.0.1:8000, create an account, and upload a file.
+
+### The three sections
+
+**Clean a dataset.** Upload a file and say what you want in plain English —
+"trim the extra spaces and remove duplicate rows, but leave the IDs alone". It
+reports what it found, shows exactly what it proposes to do about each thing,
+and changes nothing until you approve it. Anything applied can be undone, and
+the original file is never overwritten. Identifier and email columns are never
+altered, whatever is requested.
+
+**Ask questions about your data.** Plain-English questions against the file you
+have active, each answer building on the one before. Every figure in an answer
+is computed by pandas from the file; the sentence is assembled from that result,
+so the words cannot disagree with the arithmetic. A chart appears only when the
+result has a shape worth looking at. A question it cannot answer is refused with
+the reason, never answered with something else.
+
+**Design a pipeline.** Describe what you are building. It asks the few questions
+whose answers change the design, each with its reason, then proposes a stack
+with the tools named, a diagram, and the monthly bill worked out from a dated
+table of published list prices. Push back and it revises.
+
+Sign-in is required by default. For a throwaway local copy with no account, set
+`STUDIO_ALLOW_ANONYMOUS=true`. See [SECURITY.md](SECURITY.md) for what the
+security posture covers and — more usefully — what it does not.
 
 ### Choosing a model
 
