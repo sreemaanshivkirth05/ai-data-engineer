@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
 from architect_runtime import design_dialogue
-from engineer_runtime import account_deletion, auth_routes
+from engineer_runtime import account_deletion, auth_routes, workspace_routes
 from engineer_runtime import throttle
 from engineer_runtime.security_headers import SecurityHeadersMiddleware
 from engineer_runtime.cleaning_requests import (
@@ -29,6 +29,7 @@ from engineer_runtime.cleaning_requests import (
 )
 from engineer_runtime.studio_access import (
     StudioAccessMiddleware, accounts, access_summary, approval_permitted, actor,
+    permitted,
 )
 
 from analyst_runtime.agentic_analysis_runtime import run_agentic_analysis_pipeline
@@ -77,6 +78,9 @@ def _delete_account(request: Request, user_id: str):
 
 app.state.delete_account = _delete_account
 app.include_router(auth_routes.router)
+
+workspace_routes.attach_templates(templates)
+app.include_router(workspace_routes.router)
 
 os.makedirs("outputs", exist_ok=True)
 os.makedirs("datasets", exist_ok=True)
@@ -149,6 +153,11 @@ def ensure_session_id(request: Request) -> str:
     made to collide with an account's key.
     """
     current = actor()
+    if current and current.get("workspace_key"):
+        # Data belongs to the workspace, so everyone in it sees the same
+        # files and runs. A personal workspace keeps the key the account
+        # already used, so nothing that exists today has to move.
+        return str(current["workspace_key"])
     if current and current.get("user_id"):
         return "u-" + str(current["user_id"])
 
@@ -1677,7 +1686,7 @@ async def studio_clean(
     ensure_session_id(request)
     local = locals()
     contract_config = {field: local[field] for field in CONTRACT_FIELDS}
-    refused = throttled(request, "upload")
+    refused = throttled(request, "upload") or forbidden("upload", "upload a file")
     if refused:
         return refused
 
@@ -1747,6 +1756,17 @@ async def studio_review_rollback(
 
 
 
+def forbidden(permission: str, doing: str):
+    """Refuse an action this role may not take, saying what the role is."""
+    if permitted(permission):
+        return None
+    current = actor()
+    role = (current or {}).get("role") or "viewer"
+    return api_error(
+        f"A {role} cannot {doing} in this workspace. Ask an owner to change "
+        "your role.", 403)
+
+
 def throttled(request: Request, group: str):
     """Refuse a request from an account that is going too fast.
 
@@ -1797,7 +1817,7 @@ async def studio_plan(
     the plan with those declarations in place, which is how a question asked
     on a decision turns into a rule that can be approved.
     """
-    refused = throttled(request, "upload")
+    refused = throttled(request, "upload") or forbidden("upload", "upload a file")
     if refused:
         return refused
 
@@ -2188,7 +2208,7 @@ async def studio_enqueue_job(
     range_min: str = Form(""), range_max: str = Form(""),
 ):
     """Queue a read-only streaming scan. Never replaces the active dataset."""
-    refused = throttled(request, "upload")
+    refused = throttled(request, "upload") or forbidden("upload", "queue a job")
     if refused:
         return refused
 

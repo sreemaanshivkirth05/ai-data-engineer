@@ -210,6 +210,16 @@ def delete_account(user_id, session_id, state, session_state_dir=None):
 
     jobs = cancel_jobs(owner_key)
     purged = purge_data(session_id, state, session_state_dir)
+
+    # Leave no workspace listing a member who no longer exists, and take the
+    # personal workspace with the account it belonged to. Shared workspaces
+    # stay: they hold other people's work as well.
+    try:
+        from engineer_runtime import workspaces
+        workspaces.delete_memberships_for_user(user_id)
+    except Exception:
+        logger.warning("Workspace memberships could not be cleared for a deleted account")
+
     user_accounts.delete_user(user_id)
 
     logger.info("Account deleted: %d file(s) removed, %d left in place",

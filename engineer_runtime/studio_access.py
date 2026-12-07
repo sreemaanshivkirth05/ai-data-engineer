@@ -20,11 +20,14 @@ import hmac
 import json
 import os
 import re
+import logging
 import secrets
 from contextvars import ContextVar
 from urllib.parse import quote
 
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
+
+logger = logging.getLogger(__name__)
 
 _ACTOR = ContextVar("cleaner_actor", default=None)
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -63,13 +66,26 @@ def login_required():
     return os.getenv("STUDIO_ALLOW_ANONYMOUS", "").strip().lower() not in {"1", "true", "yes"}
 
 
-def approval_permitted():
+def permitted(permission):
+    """Whether the current actor may do this in the workspace they are in."""
+    from engineer_runtime import workspaces
+
     current = actor()
+    if current is None:
+        # Anonymous local use, where that is allowed at all, can do anything.
+        return not login_required()
+    if current.get("kind") == "token":
+        # Operator-provisioned accounts keep their configured two-role model.
+        return current["role"] == "approver" or permission == "read"
+    return workspaces.may(current.get("role"), permission)
+
+
+def approval_permitted():
     if os.getenv("CLEANER_AUTH_ACCOUNTS") or os.getenv("ENVIRONMENT", "").lower() == "production":
-        return bool(current and current["role"] == "approver")
-    if login_required():
-        return bool(current and current["role"] == "approver")
-    return True
+        current = actor()
+        if current is not None and current.get("kind") == "token":
+            return current["role"] == "approver"
+    return permitted("approve")
 
 
 def actor_label():
@@ -83,6 +99,11 @@ def access_summary():
             "account": current["name"] if current else None,
             "role": current["role"] if current else None,
             "kind": current.get("kind") if current else None,
+            "workspace": current.get("workspace_name") if current else None,
+            "workspace_id": current.get("workspace_id") if current else None,
+            "email_verified": current.get("email_verified") if current else None,
+            "can_upload": permitted("upload"),
+            "can_invite": permitted("invite"),
             "can_review": approval_permitted()}
 
 
@@ -116,9 +137,44 @@ def session_user(request):
                                record["credential_id"]):
         # The password changed after this cookie was issued: sign this one out.
         return None
-    return {"name": record["email"], "role": "approver",
+    # Which workspace this browser is working in, and what this person may do
+    # in it. The role is read from membership, never from the session, so a
+    # cookie cannot grant a permission.
+    from engineer_runtime import workspaces
+    try:
+        workspace, role = _active_workspace(request, record)
+    except Exception:  # A broken workspace store must not become an open door.
+        logger.warning("Workspace lookup failed; falling back to the personal workspace")
+        return None
+
+    return {"name": record["email"], "role": role,
             "credential_id": record["credential_id"],
-            "user_id": record["id"], "kind": "user"}
+            "user_id": record["id"], "kind": "user",
+            "workspace_id": workspace["id"], "workspace_name": workspace["name"],
+            "workspace_key": workspace["state_key"],
+            "email_verified": bool(record.get("email_verified"))}
+
+
+def _active_workspace(request, record):
+    """The workspace in the session, or the person's own.
+
+    A workspace id in the cookie is checked against membership every time. If
+    they have been removed from it since, they fall back to their personal
+    workspace rather than keeping access the cookie remembers.
+    """
+    from engineer_runtime import workspaces
+
+    chosen = request.session.get("workspace_id")
+    if chosen:
+        role = workspaces.role_of(chosen, record["id"])
+        if role:
+            workspace = workspaces.by_id(chosen)
+            if workspace:
+                return workspace, role
+        request.session.pop("workspace_id", None)
+
+    personal = workspaces.personal_workspace(record["id"], record["email"])
+    return personal, workspaces.role_of(personal["id"], record["id"]) or workspaces.OWNER
 
 
 def authenticate(header, configured):
@@ -140,7 +196,7 @@ def authenticate(header, configured):
 # Reachable without an account: the way in, and the assets the way in needs.
 # Reachable without an account: the ways in, and the assets they need.
 # Forgetting a password is, by definition, something you do while signed out.
-PUBLIC_PATHS = ("/login", "/signup", "/forgot", "/reset", "/verify")
+PUBLIC_PATHS = ("/login", "/signup", "/forgot", "/reset", "/verify", "/invite")
 PUBLIC_PREFIXES = ("/static/", "/studio/assets/", "/favicon.ico", "/healthz")
 
 

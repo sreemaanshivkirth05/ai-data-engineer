@@ -42,8 +42,21 @@ function AccessNote() {
       {access.mode === "authenticated" ? (
         <>
           <span className="flex items-center gap-1.5 text-fg"><UserCheck className="size-3" />{access.account}</span>
-          <span className="mt-0.5 block">{access.role === "approver" ? "Can approve corrections" : "Read and analyze only"}</span>
+          {access.workspace && (
+            <span className="mt-0.5 block truncate" title={access.workspace}>
+              {access.workspace}
+            </span>
+          )}
+          <span className="mt-0.5 block">
+            {access.role === "owner" ? "Owner — can invite and approve"
+              : access.role === "approver" ? "Can approve corrections"
+              : "Read and analyze only"}
+          </span>
           <div className="mt-2 flex items-center gap-2">
+            <a href="/workspace" className="underline decoration-line underline-offset-2 hover:text-fg">
+              Workspace
+            </a>
+            <span aria-hidden>·</span>
             <a href="/account" className="underline decoration-line underline-offset-2 hover:text-fg">
               Account
             </a>

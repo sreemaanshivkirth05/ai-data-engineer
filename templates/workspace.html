@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{{ workspace.name }} · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A; --panel:#161D26; --raised:#1C242F; --line:#2A3441;
+    --text:#E8EDF3; --muted:#8E9CAD; --verified:#4DA3FF; --withheld:#E0A33E; --danger:#F2717B;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--ink); color:var(--text); font-family:var(--ui);
+        -webkit-font-smoothing:antialiased; line-height:1.55; }
+  .wrap{ max-width:760px; margin:0 auto; padding:48px 24px 90px; }
+  .back{ display:inline-block; color:var(--muted); font-size:14px; text-decoration:none; margin-bottom:30px; }
+  .back:hover{ color:var(--text); }
+  h1{ font-size:29px; font-weight:620; letter-spacing:-0.025em; margin:0 0 6px; }
+  .role{ color:var(--muted); font-size:14.5px; margin:0 0 30px; }
+  h2{ font-size:16px; font-weight:580; letter-spacing:-0.015em; margin:0 0 14px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:10px;
+         padding:22px; margin-bottom:20px; }
+  .msg{ padding:13px 15px; border-radius:7px; font-size:14.5px; margin-bottom:20px; }
+  .msg.bad{ background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34); color:#FFD2D6; }
+  .msg.good{ background:rgba(77,163,255,.1); border:1px solid rgba(77,163,255,.34); color:#CDE6FF; }
+  table{ width:100%; border-collapse:collapse; font-size:14px; }
+  th{ text-align:left; color:var(--muted); font-weight:500; font-size:12.5px;
+      padding:0 0 9px; border-bottom:1px solid var(--line); }
+  td{ padding:11px 0; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr:last-child td{ border-bottom:0; }
+  .who{ font-family:var(--data); font-size:13px; }
+  .you{ color:var(--muted); font-size:12px; }
+  select,input[type=email],input[type=text]{ padding:9px 11px; background:var(--ink);
+    color:var(--text); border:1px solid var(--line); border-radius:6px;
+    font-size:14px; font-family:inherit; }
+  select:focus-visible,input:focus-visible{ outline:none; border-color:var(--verified); }
+  button{ padding:9px 15px; border:0; border-radius:6px; font-family:inherit;
+          font-size:14px; font-weight:570; cursor:pointer; }
+  .primary{ background:var(--verified); color:#06101C; }
+  .primary:hover{ background:#67B2FF; }
+  .quiet{ background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .quiet:hover{ color:var(--text); border-color:var(--muted); }
+  .danger{ background:transparent; color:var(--danger); border:1px solid rgba(242,113,123,.45); }
+  .danger:hover{ background:rgba(242,113,123,.12); }
+  .row{ display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+  label{ display:block; font-size:12.5px; color:var(--muted); margin-bottom:6px; }
+  .note{ color:var(--muted); font-size:13px; line-height:1.55; margin:14px 0 0; }
+  .roles{ margin:0; padding:0; list-style:none; }
+  .roles li{ font-size:13px; color:var(--muted); margin-bottom:7px; }
+  .roles b{ color:var(--text); font-weight:570; }
+  code.hint{ display:block; font-family:var(--data); font-size:12px; word-break:break-all;
+             background:var(--ink); border:1px solid var(--line); border-radius:5px;
+             padding:10px 12px; margin-top:12px; }
+  .ws{ display:flex; flex-wrap:wrap; gap:8px; }
+  .ws form{ display:inline; }
+  .current{ border-color:var(--verified) !important; color:var(--text) !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/studio/">Back to the Studio</a>
+  <h1>{{ workspace.name }}</h1>
+  <p class="role">
+    You are {{ "an" if role == "approver" or role == "owner" else "a" }}
+    <strong>{{ role }}</strong> here.
+    {% if role == "viewer" %}You can look at the data and ask questions, but not change anything.{% endif %}
+  </p>
+
+  {% if error %}<div class="msg bad" role="alert">{{ error }}</div>{% endif %}
+  {% if notice %}<div class="msg good" role="status">{{ notice }}</div>{% endif %}
+
+  <div class="card">
+    <h2>People here</h2>
+    <table>
+      <thead><tr><th>Email</th><th>Role</th><th></th></tr></thead>
+      <tbody>
+      {% for member in members %}
+        <tr>
+          <td class="who">{{ member.email }}
+            {% if member.user_id == account.id %}<span class="you">— you</span>{% endif %}</td>
+          <td>
+            {% if can_manage and member.user_id != account.id %}
+              <form method="post" action="/workspace/role" class="row" style="gap:6px">
+                <input type="hidden" name="user_id" value="{{ member.user_id }}">
+                <select name="role" aria-label="Role for {{ member.email }}">
+                  {% for name, description in roles %}
+                    <option value="{{ name }}" {% if name == member.role %}selected{% endif %}>{{ name }}</option>
+                  {% endfor %}
+                </select>
+                <button class="quiet" type="submit">Save</button>
+              </form>
+            {% else %}{{ member.role }}{% endif %}
+          </td>
+          <td style="text-align:right">
+            {% if can_manage or member.user_id == account.id %}
+              <form method="post" action="/workspace/remove">
+                <input type="hidden" name="user_id" value="{{ member.user_id }}">
+                <button class="danger" type="submit">
+                  {% if member.user_id == account.id %}Leave{% else %}Remove{% endif %}
+                </button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <ul class="roles" style="margin-top:18px">
+      {% for name, description in roles %}
+        <li><b>{{ name }}</b> — {{ description }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  {% if can_invite %}
+  <div class="card">
+    <h2>Invite someone</h2>
+    {% if not account.email_verified %}
+      <p class="note" style="margin-top:0">
+        Confirm your own email address first. An unconfirmed address cannot
+        send mail to other people in this product's name.
+      </p>
+    {% else %}
+    <form method="post" action="/workspace/invite" class="row">
+      <div style="flex:1 1 240px">
+        <label for="invite_email">Their email</label>
+        <input id="invite_email" name="email" type="email" required
+               placeholder="colleague@company.com" style="width:100%">
+      </div>
+      <div>
+        <label for="invite_role">Role</label>
+        <select id="invite_role" name="role">
+          <option value="viewer">viewer</option>
+          <option value="approver">approver</option>
+          <option value="owner">owner</option>
+        </select>
+      </div>
+      <button class="primary" type="submit">Send invitation</button>
+    </form>
+    {% endif %}
+
+    {% if invite_link %}<code class="hint">{{ invite_link }}</code>{% endif %}
+
+    {% if invitations %}
+      <h2 style="margin-top:24px">Waiting to be accepted</h2>
+      <table>
+        <tbody>
+        {% for invitation in invitations %}
+          <tr>
+            <td class="who">{{ invitation.email }}</td>
+            <td>{{ invitation.role }}</td>
+            <td style="text-align:right">
+              <form method="post" action="/workspace/revoke">
+                <input type="hidden" name="email" value="{{ invitation.email }}">
+                <button class="quiet" type="submit">Withdraw</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Your workspaces</h2>
+    <div class="ws">
+      {% for item in mine %}
+        <form method="post" action="/workspace/switch">
+          <input type="hidden" name="workspace_id" value="{{ item.id }}">
+          <button class="quiet {% if item.id == workspace.id %}current{% endif %}" type="submit">
+            {{ item.name }} <span class="you">({{ item.role }})</span>
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+    <form method="post" action="/workspace/create" class="row" style="margin-top:16px">
+      <div style="flex:1 1 240px">
+        <label for="new_name">New workspace</label>
+        <input id="new_name" name="name" type="text" required
+               placeholder="Finance data" style="width:100%">
+      </div>
+      <button class="quiet" type="submit">Create</button>
+    </form>
+    <p class="note">
+      Datasets, cleaning runs and approvals belong to a workspace, not to you.
+      Everyone in a workspace sees the same data.
+    </p>
+  </div>
+</div>
+</body>
+</html>

@@ -11,7 +11,9 @@ from urllib.parse import quote, urlparse
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from engineer_runtime import email_verification, password_reset, user_accounts
+from engineer_runtime import (
+    email_verification, password_reset, user_accounts, workspaces,
+)
 from engineer_runtime.studio_access import owner_digest, session_user
 
 logger = logging.getLogger(__name__)
@@ -69,7 +71,11 @@ def _render(request, page, status_code=200, **context):
 
 
 def _sign_in(request, user):
-    """Start a fresh session for this user.
+    """Start a fresh session for this user, and make sure they have a home.
+
+    The personal workspace is created here rather than on the first browse,
+    so an account owns one from the moment it exists — including an account
+    made before workspaces did, on its next sign-in.
 
     The session is cleared first: a visitor who arrives with an existing
     cookie must not keep any of its contents across a sign-in, which is what
@@ -79,6 +85,11 @@ def _sign_in(request, user):
     request.session["user_id"] = user["id"]
     request.session["credential_id"] = user["credential_id"]
     request.session["account_owner"] = owner_digest(user["email"], user["credential_id"])
+    try:
+        workspaces.personal_workspace(user["id"], user["email"])
+    except Exception:
+        # Never block a sign-in on this; it is created again on first use.
+        logger.warning("Personal workspace could not be prepared at sign-in")
 
 
 @router.get("/login")

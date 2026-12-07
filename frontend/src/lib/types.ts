@@ -8,8 +8,15 @@ export type MissingColumn = { name: string; missing: number };
 export type StudioAccess = {
   mode: "authenticated" | "local_session";
   account: string | null;
-  role: "analyst" | "approver" | null;
+  // Workspace roles, plus the two roles an operator-provisioned
+  // token account can have.
+  role: "owner" | "approver" | "viewer" | "analyst" | null;
   can_review: boolean;
+  workspace?: string | null;
+  workspace_id?: string | null;
+  email_verified?: boolean | null;
+  can_upload?: boolean;
+  can_invite?: boolean;
 };
 
 /** Queued streaming validation job (backend: engineer_runtime/cleaner_jobs.py). */
