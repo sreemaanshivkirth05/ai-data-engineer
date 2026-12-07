@@ -21,7 +21,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
 from architect_runtime import design_dialogue
-from engineer_runtime import account_deletion, auth_routes, workspace_routes
+from engineer_runtime import (
+    account_deletion, auth_routes, retention_sweep, workspace_routes,
+)
 from engineer_runtime import throttle
 from engineer_runtime.security_headers import SecurityHeadersMiddleware
 from engineer_runtime.cleaning_requests import (
@@ -81,6 +83,10 @@ app.include_router(auth_routes.router)
 
 workspace_routes.attach_templates(templates)
 app.include_router(workspace_routes.router)
+
+# Sweeps only when RETENTION_DAYS is set; a daemon thread that logs its own
+# failures rather than being able to take the application down.
+retention_sweep.start_background_sweeper()
 
 os.makedirs("outputs", exist_ok=True)
 os.makedirs("datasets", exist_ok=True)

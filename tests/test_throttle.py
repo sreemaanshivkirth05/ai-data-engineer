@@ -85,13 +85,36 @@ class LimitTests(unittest.TestCase):
         self.assertNotEqual(asked.status_code, 429)
 
     def test_the_window_slides(self):
+        import time as clock
         client = TestClient(app)
         for _ in range(3):
             self.upload(client)
         self.assertEqual(self.upload(client).status_code, 429)
         # Far enough ahead that the whole window has passed.
-        with patch("time.monotonic", return_value=__import__("time").monotonic() + 120):
+        with patch("time.time", return_value=clock.time() + 120):
             self.assertEqual(self.upload(client).status_code, 200)
+
+    def test_the_limit_survives_a_restart_of_this_process(self):
+        """The counts are shared, not per process. Clearing what this process
+        remembers must not hand out a fresh allowance — that was the old
+        behaviour, and it meant the limit was really per worker."""
+        client = TestClient(app)
+        for _ in range(3):
+            self.upload(client)
+        self.assertEqual(self.upload(client).status_code, 429)
+
+        throttle._HITS.clear()  # as if this worker had just started
+        self.assertEqual(self.upload(client).status_code, 429)
+
+    def test_it_still_limits_when_the_shared_store_is_unreachable(self):
+        """A degraded limit beats no limit."""
+        import sqlite3
+        with patch.object(throttle, "_check_shared",
+                          side_effect=sqlite3.OperationalError("locked")):
+            client = TestClient(app)
+            for _ in range(3):
+                self.assertNotEqual(self.upload(client).status_code, 429)
+            self.assertEqual(self.upload(client).status_code, 429)
 
     def test_it_can_be_turned_off(self):
         with patch.dict(os.environ, {"THROTTLE_DISABLED": "true"}):

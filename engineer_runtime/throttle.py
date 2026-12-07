@@ -11,17 +11,35 @@ A sliding window per account and endpoint group, counted in memory. Going over
 it answers 429 with the number of seconds to wait, which is a real answer
 rather than a hang.
 
-In memory is a deliberate limitation, and it is the honest kind: the counts are
-per process, so two workers allow twice the traffic, and a restart forgets
-everything. That is worth saying plainly rather than implying a guarantee this
-cannot make. It is a guard against one account running away with the machine,
-not a defence against a distributed flood — that belongs in front of the
+Counts are kept in SQLite, so they hold across workers and across a restart.
+Two processes behind one address share an allowance rather than each granting
+a full one, which was the previous behaviour and meant the limit was really
+"this many per worker".
+
+If the store cannot be reached the limiter falls back to counting in memory
+for that process rather than letting everything through: a degraded limit is
+better than none, and the failure is logged rather than silent.
+
+This is still a guard against one account running away with the machine, not
+a defence against a distributed flood — that belongs in front of the
 application, and SECURITY.md says so.
 """
+import logging
 import os
+import sqlite3
 import threading
 import time
 from collections import defaultdict, deque
+
+logger = logging.getLogger(__name__)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS request_events (
+    bucket TEXT NOT NULL,
+    at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS request_events_bucket ON request_events (bucket, at);
+"""
 
 # Each group has its own allowance, because the work is not comparable: a
 # question is seconds of CPU, a cleaning run on a large file is much more.
@@ -48,10 +66,61 @@ def disabled():
     return os.getenv("THROTTLE_DISABLED", "").strip().lower() in ("1", "true", "yes")
 
 
+def _store_path():
+    return os.getenv("PRIVATE_THROTTLE_DB",
+                     os.getenv("PRIVATE_USER_DB", os.path.join("private", "users.db")))
+
+
+def _connect():
+    path = _store_path()
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=5)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.executescript(_SCHEMA)
+    return connection
+
+
+def _check_shared(group, identity):
+    """Count this request against the shared window.
+
+    The delete, the count and the insert happen in one immediate transaction,
+    so two workers cannot both read "one under the limit" and both proceed.
+    """
+    allowance, window = _limit(group)
+    bucket = f"{group}|{str(identity)[:200]}"
+    now = time.time()
+
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DELETE FROM request_events WHERE at < ?", (now - window,))
+        row = connection.execute(
+            "SELECT COUNT(*) AS c, MIN(at) AS oldest FROM request_events WHERE bucket = ?",
+            (bucket,)).fetchone()
+        if row["c"] >= allowance:
+            return max(1, int(window - (now - row["oldest"])) + 1)
+        connection.execute("INSERT INTO request_events (bucket, at) VALUES (?, ?)",
+                           (bucket, now))
+    return 0
+
+
 def check(group, identity):
     """Record a request. Returns seconds to wait, or 0 when it may proceed."""
     if disabled():
         return 0
+    try:
+        return _check_shared(group, identity)
+    except sqlite3.Error as error:
+        # A degraded limit beats no limit. Say so once per failure rather
+        # than letting the limiter quietly stop limiting.
+        logger.warning("Shared rate limit unavailable (%s); counting in this "
+                       "process only", type(error).__name__)
+        return _check_in_memory(group, identity)
+
+
+def _check_in_memory(group, identity):
     allowance, window = _limit(group)
     key = (group, str(identity)[:200])
     now = time.monotonic()
@@ -89,3 +158,8 @@ def reset():
     """For tests, and for a process that wants a clean slate."""
     with _LOCK:
         _HITS.clear()
+    try:
+        with _connect() as connection:
+            connection.execute("DELETE FROM request_events")
+    except sqlite3.Error:
+        pass

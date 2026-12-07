@@ -74,19 +74,19 @@ Read this part twice.
 - **No email verification.** Someone can sign up with an address they do not
   own. Password reset now exists and proves control of the mailbox at reset
   time, but nothing proves it at signup.
-- **No roles within an account.** Anyone signed in to an account can approve
-  changes to that account's data. There is no viewer-only user, no audit of who
-  invited whom, and no organisation or team concept.
+- **No audit of membership changes.** Workspaces, roles and invitations exist
+  (owner, approver, viewer), but who invited or removed whom is not recorded.
 - **No multi-factor authentication.**
-- **Rate limiting is per process, in memory.** Sign-in, uploads, cleaning,
-  analysis and design are each limited per account, but the counts live in the
-  process: two workers allow twice the traffic and a restart forgets
-  everything. It guards against one account running away with the machine, not
-  against a distributed flood — that belongs in front of the application.
+- **Rate limiting guards one account, not a flood.** Counts are shared in
+  SQLite, so a limit holds across workers and restarts; if the store cannot be
+  reached the limiter falls back to counting in that process. It stops one
+  account running away with the machine. A distributed flood belongs in front
+  of the application.
 - **Uploaded files are stored unencrypted** on the server's disk, under
-  `datasets/` and `outputs/`, and nothing deletes them on a schedule. A person
-  can now delete their account and its data themselves (see below), and the
-  offline retention tools exist, but there is no automatic sweep.
+  `datasets/` and `outputs/`. Deletion exists in three forms — a person can
+  delete their own account and data, `RETENTION_DAYS` sweeps anything untouched
+  for that long, and the offline tools remain — but nothing encrypts them at
+  rest.
 - **No backups** of the user database or of stored datasets.
 - **Session storage is a signed cookie**, not server-side. Sessions cannot be
   revoked centrally other than by changing a password.
