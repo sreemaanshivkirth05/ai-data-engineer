@@ -153,6 +153,19 @@ def normalize_email(email):
     return cleaned
 
 
+def normalize_email_or_blank(email):
+    """Normalize for comparison, returning "" rather than raising.
+
+    Used where a typed address is being checked against a known one: a
+    malformed entry is simply not a match, which is not an error worth
+    interrupting the person for.
+    """
+    try:
+        return normalize_email(email)
+    except AccountError:
+        return ""
+
+
 def check_password_strength(password, email=None):
     password = _normalize_password(password)
     if len(password) < MIN_PASSWORD_LENGTH:
@@ -302,6 +315,25 @@ def change_password(user_id, current_password, new_password):
         connection.execute("UPDATE users SET password_hash = ? WHERE id = ?",
                            (hash_password(new_password), str(user_id)))
     return by_id(user_id)
+
+
+def delete_user(user_id):
+    """Remove the account row and anything keyed to its address.
+
+    The caller removes the account's data first; see
+    engineer_runtime.account_deletion for why that order matters.
+    """
+    with _connect() as connection:
+        row = connection.execute("SELECT email FROM users WHERE id = ?",
+                                 (str(user_id),)).fetchone()
+        if row is None:
+            return False
+        connection.execute("DELETE FROM users WHERE id = ?", (str(user_id),))
+        # Failed-attempt counters are keyed by client and address, so they
+        # would otherwise outlive the account they refer to.
+        connection.execute("DELETE FROM login_attempts WHERE key LIKE ?",
+                           ("%|" + row["email"],))
+    return True
 
 
 def count():

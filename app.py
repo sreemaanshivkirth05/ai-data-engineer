@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
 from architect_runtime import design_dialogue
-from engineer_runtime import auth_routes
+from engineer_runtime import account_deletion, auth_routes
 from engineer_runtime.security_headers import SecurityHeadersMiddleware
 from engineer_runtime.cleaning_requests import (
     contract_from_answers, parse_answers, plan_payload, resolve_from_review,
@@ -60,6 +60,21 @@ templates = Jinja2Templates(directory="templates")
 templates.env.globals["studio_access"] = access_summary
 
 auth_routes.attach_templates(templates)
+
+
+def _delete_account(request: Request, user_id: str):
+    """Hand the deletion routine this account's saved state.
+
+    Reading and writing session state lives in this module, so the auth
+    routes ask for it here rather than growing their own copy of it.
+    """
+    session_id = ensure_session_id(request)
+    state = load_session_state(request)
+    return account_deletion.delete_account(user_id, session_id, state,
+                                           session_state_dir=session_state_dir())
+
+
+app.state.delete_account = _delete_account
 app.include_router(auth_routes.router)
 
 os.makedirs("outputs", exist_ok=True)
@@ -88,7 +103,16 @@ app.mount("/studio/assets", StaticFiles(directory="frontend/dist/assets", check_
 # CONSTANTS
 # ======================================================
 
-SESSION_STATE_DIR = os.getenv("PRIVATE_SESSION_DIR", "private/session_state")
+def session_state_dir() -> str:
+    """Where saved state lives, read when it is needed.
+
+    Read at import, this could not be reconfigured afterwards: a deployment
+    that set PRIVATE_SESSION_DIR later, and every test that points it at a
+    temporary directory, silently kept writing to the path captured at import.
+    Every other private directory in this project is read per call; this now
+    matches them.
+    """
+    return os.getenv("PRIVATE_SESSION_DIR", "private/session_state")
 
 EMPTY_SHARED_DATASET = {
     "path": None,
@@ -135,7 +159,7 @@ def ensure_session_id(request: Request) -> str:
 
 
 def session_state_path(session_id: str) -> str:
-    return os.path.join(SESSION_STATE_DIR, f"{session_id}.json")
+    return os.path.join(session_state_dir(), f"{session_id}.json")
 
 
 def load_session_state(request: Request) -> Dict[str, Any]:
@@ -185,6 +209,10 @@ def load_session_state(request: Request) -> Dict[str, Any]:
 def save_session_state(request: Request, state: Dict[str, Any]) -> None:
     session_id = ensure_session_id(request)
     path = session_state_path(session_id)
+    # The directory is resolved per call now, so it may not be the one created
+    # at import — and a save that fails because the folder is missing would
+    # lose the run silently.
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     pending = path + "." + uuid.uuid4().hex + ".tmp"
     try:
@@ -974,7 +1002,7 @@ async def streaming_cleaner_scan(
     from starlette.concurrency import run_in_threadpool
     # A private, session-scoped metadata report; never set it as shared data.
     session = ensure_session_id(request)
-    root = os.path.join(SESSION_STATE_DIR, "stream_reports")
+    root = os.path.join(session_state_dir(), "stream_reports")
     os.makedirs(root, exist_ok=True)
     report = os.path.join(root, f"{session}_{uuid.uuid4().hex}.csv")
     state = load_session_state(request)
@@ -1147,7 +1175,7 @@ async def cleaner_job_report(request: Request, job_id: str):
 async def download_stream_report(request: Request):
     state = load_session_state(request)
     path = state.get("stream_report_path")
-    root = os.path.realpath(os.path.join(SESSION_STATE_DIR, "stream_reports"))
+    root = os.path.realpath(os.path.join(session_state_dir(), "stream_reports"))
     if not path or not os.path.realpath(path).startswith(root + os.sep) or not os.path.isfile(path):
         return PlainTextResponse("No streaming report in this session.", status_code=404)
     return FileResponse(path, filename="quarantine_index.csv", media_type="text/csv",

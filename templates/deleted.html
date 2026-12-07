@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Account deleted · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A; --panel:#161D26; --line:#2A3441;
+    --text:#E8EDF3; --muted:#8E9CAD; --verified:#4DA3FF; --warn:#E0A33E;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--ink); color:var(--text); font-family:var(--ui);
+        -webkit-font-smoothing:antialiased; line-height:1.55; }
+  .wrap{ max-width:620px; margin:0 auto; padding:72px 24px 80px; }
+  h1{ font-size:30px; font-weight:620; letter-spacing:-0.025em; margin:0 0 14px; }
+  p{ font-size:15px; color:var(--muted); max-width:58ch; }
+  p.lead{ color:var(--text); }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:10px;
+         padding:22px; margin:28px 0; }
+  h2{ font-size:15px; font-weight:570; margin:0 0 12px; }
+  ul{ margin:0; padding-left:20px; }
+  li{ font-size:14px; color:var(--muted); margin-bottom:9px; }
+  code{ font-family:var(--data); font-size:12.5px; }
+  .warn{ border-left:2px solid var(--warn); padding-left:16px; margin:22px 0; }
+  a.cta{ display:inline-block; margin-top:10px; padding:12px 20px;
+         background:var(--verified); color:#06101C; border-radius:7px;
+         font-size:15px; font-weight:600; text-decoration:none; }
+  a.cta:hover{ background:#67B2FF; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Your account has been deleted</h1>
+
+  <p class="lead">
+    {% if outcome.files_removed %}
+      {{ outcome.files_removed }} file{{ '' if outcome.files_removed == 1 else 's' }}
+      removed{% if outcome.jobs_cancelled %}, and
+      {{ outcome.jobs_cancelled }} queued job{{ '' if outcome.jobs_cancelled == 1 else 's' }}
+      cancelled{% endif %}. You are signed out.
+    {% else %}
+      There were no stored files left to remove. You are signed out.
+    {% endif %}
+  </p>
+
+  {% if outcome.files_failed %}
+  <div class="warn">
+    <h2>Some files could not be removed</h2>
+    <p>These are still on the server. Tell whoever runs it, so they can be
+       removed by hand:</p>
+    <ul>
+      {% for item in outcome.files_failed %}
+        <li><code>{{ item.path }}</code> — {{ item.reason }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if outcome.refused %}
+  <div class="warn">
+    <h2>Some paths were not touched</h2>
+    <p>Your saved state referred to files outside the directories this
+       application manages, so it did not delete them. This is deliberate:
+       a deletion driven by a stored path should never be able to reach
+       outside.</p>
+    <ul>
+      {% for item in outcome.refused %}
+        <li><code>{{ item.path }}</code></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>What is kept</h2>
+    <ul>
+      {% for note in outcome.remains %}
+        <li>{{ note }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <p>You can create a new account with the same email address whenever you like.</p>
+  <a class="cta" href="/signup">Create a new account</a>
+</div>
+</body>
+</html>

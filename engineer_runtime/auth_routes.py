@@ -157,6 +157,38 @@ async def account_page(request: Request):
     return _render(request, "account.html", account=record)
 
 
+@router.post("/account/delete")
+async def account_delete(request: Request, confirm_email: str = Form(""),
+                         password: str = Form("")):
+    """Delete the account and its data.
+
+    Both the password and the account's own address are required. A deletion
+    cannot be undone, so it should not be reachable by one stray click, and
+    typing the address is what makes it deliberate rather than accidental.
+    """
+    user = session_user(request)
+    if not user:
+        return RedirectResponse("/login?next=%2Faccount", status_code=303)
+    record = user_accounts.by_id(user["user_id"])
+
+    if user_accounts.normalize_email_or_blank(confirm_email) != record["email"]:
+        return _render(request, "account.html", account=record, status_code=400,
+                       error="Type your own email address to confirm. Nothing was deleted.")
+    if not user_accounts.authenticate(record["email"], password):
+        return _render(request, "account.html", account=record, status_code=401,
+                       error="That password is not right. Nothing was deleted.")
+
+    # The caller owns the saved state, so app.py passes it in through here.
+    outcome = request.app.state.delete_account(request, user["user_id"])
+    request.session.clear()
+
+    return _templates.TemplateResponse(
+        request, "deleted.html",
+        {"request": request, "outcome": outcome},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/account/password")
 async def account_password(request: Request, current_password: str = Form(""),
                            new_password: str = Form(""), confirm_password: str = Form("")):

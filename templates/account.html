@@ -41,6 +41,10 @@
   .msg.bad{ background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34); color:#FFD2D6; }
   .msg.good{ background:rgba(77,163,255,.1); border:1px solid rgba(77,163,255,.34); color:#CDE6FF; }
   .note{ color:var(--muted); font-size:13.5px; line-height:1.55; margin:14px 0 0; }
+  .card.danger{ border-color:rgba(242,113,123,.38); }
+  .destructive{ background:transparent; color:var(--danger);
+                border:1px solid rgba(242,113,123,.5); }
+  .destructive:hover{ background:rgba(242,113,123,.12); }
 </style>
 </head>
 <body>
@@ -83,6 +87,33 @@
     </form>
     <p class="note">Changing your password signs out every other device
        currently using this account.</p>
+  </div>
+
+  <div class="card danger">
+    <h2>Delete this account</h2>
+    <p class="note" style="margin-top:0">
+      This removes your account, your uploaded files, your cleaning runs and
+      your saved answers. It cannot be undone.
+    </p>
+    <p class="note">
+      The cleaning audit trail is kept: it records run identifiers and per-cell
+      digests — hashes, never your values — and it is what the integrity
+      claims about past runs rest on. It holds no email address and no cell
+      contents.
+    </p>
+    <form method="post" action="/account/delete" novalidate>
+      <div>
+        <label for="confirm_email">Type your email address to confirm</label>
+        <input id="confirm_email" name="confirm_email" type="email"
+               autocomplete="off" placeholder="{{ account.email }}" required>
+      </div>
+      <div>
+        <label for="delete_password">Your password</label>
+        <input id="delete_password" name="password" type="password"
+               autocomplete="current-password" required>
+      </div>
+      <button class="destructive" type="submit">Delete my account and data</button>
+    </form>
   </div>
 
   <div class="card">
