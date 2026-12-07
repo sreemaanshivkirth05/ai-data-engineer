@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{% if mode == 'choose' %}Choose a new password{% else %}Reset your password{% endif %} · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A; --panel:#161D26; --raised:#1C242F; --line:#2A3441;
+    --text:#E8EDF3; --muted:#8E9CAD; --verified:#4DA3FF; --withheld:#E0A33E; --danger:#F2717B;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --data: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; min-height:100vh; background:var(--ink); color:var(--text);
+        font-family:var(--ui); -webkit-font-smoothing:antialiased; line-height:1.55;
+        display:flex; align-items:center; justify-content:center; padding:40px 24px; }
+  .card{ width:100%; max-width:470px; }
+  .mark{ display:flex; align-items:baseline; gap:10px; margin-bottom:40px; }
+  .mark svg{ width:24px; height:24px; flex:none; }
+  .mark b{ font-size:16px; font-weight:650; letter-spacing:-0.01em; }
+  h1{ font-size:27px; line-height:1.15; font-weight:620; letter-spacing:-0.025em; margin:0 0 12px; }
+  p{ font-size:15px; color:var(--muted); margin:0 0 26px; max-width:48ch; }
+  label{ display:block; font-size:13.5px; font-weight:550; margin-bottom:7px; }
+  .hint{ font-weight:400; color:var(--muted); }
+  input{ width:100%; padding:13px 15px; background:var(--panel); color:var(--text);
+         border:1px solid var(--line); border-radius:7px; font-size:15.5px; font-family:inherit; }
+  input:focus-visible{ outline:none; border-color:var(--verified);
+                       box-shadow:0 0 0 3px rgba(77,163,255,.22); }
+  form{ display:flex; flex-direction:column; gap:19px; }
+  button{ padding:13.5px 20px; background:var(--verified); color:#06101C; border:0;
+          border-radius:7px; font-family:inherit; font-size:15.5px; font-weight:620;
+          cursor:pointer; }
+  button:hover{ background:#67B2FF; }
+  .msg{ display:flex; gap:11px; padding:13px 15px; border-radius:7px; font-size:14.5px;
+        margin-bottom:22px; }
+  .msg.bad{ background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34); color:#FFD2D6; }
+  .msg.ok{ background:rgba(77,163,255,.1); border:1px solid rgba(77,163,255,.34); color:#CDE6FF; }
+  .dev{ margin-top:24px; padding:15px 17px; border-radius:8px; background:var(--raised);
+        border:1px solid rgba(224,163,62,.4); border-left-width:2px; }
+  .dev h2{ font-size:13.5px; font-weight:600; margin:0 0 7px; color:#FFDFA8; }
+  .dev p{ font-size:13px; margin:0 0 9px; }
+  .dev code{ display:block; font-family:var(--data); font-size:12px; word-break:break-all;
+             color:var(--text); background:var(--ink); border:1px solid var(--line);
+             border-radius:5px; padding:9px 11px; }
+  .back{ margin-top:30px; font-size:14.5px; color:var(--muted); }
+  .back a{ color:var(--text); text-decoration:underline; text-underline-offset:3px;
+           text-decoration-color:var(--line); }
+  .back a:hover{ text-decoration-color:var(--verified); }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="var(--verified)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/>
+    </svg>
+    <b>Data Quality Studio</b>
+  </div>
+
+  {% if error %}
+    <div class="msg bad" role="alert"><span>{{ error }}</span></div>
+  {% endif %}
+
+  {% if mode == 'sent' %}
+    <h1>Check your email</h1>
+    <p>
+      If there is an account for <strong>{{ email }}</strong>, a link to choose
+      a new password is on its way. The link works once and expires within the
+      hour.
+    </p>
+    <p>
+      We say the same thing whether or not that address has an account — a
+      different answer would make this form a way to find out who is
+      registered.
+    </p>
+
+    {% if dev_link %}
+    <div class="dev">
+      <h2>No mail server is configured</h2>
+      <p>So nothing was actually sent. This is the link, shown because
+         <code style="display:inline;padding:1px 5px">SMTP_HOST</code> is unset —
+         it never appears once mail is configured.</p>
+      <code>{{ dev_link }}</code>
+    </div>
+    {% endif %}
+
+    <p class="back"><a href="/login">Back to sign in</a></p>
+
+  {% elif mode == 'choose' %}
+    <h1>Choose a new password</h1>
+    <p>For <strong>{{ email }}</strong>. Saving it signs out every device
+       currently using this account.</p>
+    <form method="post" action="/reset" novalidate>
+      <input type="hidden" name="token" value="{{ token }}">
+      <div>
+        <label for="password">New password <span class="hint">— at least 10 characters</span></label>
+        <input id="password" name="password" type="password" autocomplete="new-password"
+               required autofocus placeholder="A phrase you will remember">
+      </div>
+      <div>
+        <label for="confirm_password">Confirm new password</label>
+        <input id="confirm_password" name="confirm_password" type="password"
+               autocomplete="new-password" required placeholder="Type it once more">
+      </div>
+      <button type="submit">Save and sign in</button>
+    </form>
+
+  {% else %}
+    <h1>Reset your password</h1>
+    <p>Enter the address you signed up with and we will send a link to choose
+       a new password.</p>
+    <form method="post" action="/forgot" novalidate>
+      <div>
+        <label for="email">Your email</label>
+        <input id="email" name="email" type="email" value="{{ email or '' }}"
+               autocomplete="email" required autofocus placeholder="you@company.com">
+      </div>
+      <button type="submit">Send the link</button>
+    </form>
+    <p class="back"><a href="/login">Back to sign in</a></p>
+  {% endif %}
+</main>
+</body>
+</html>

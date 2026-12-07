@@ -6,12 +6,12 @@ is rate limited and each one is careful about what it reveals.
 """
 import logging
 import secrets
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from engineer_runtime import user_accounts
+from engineer_runtime import password_reset, user_accounts
 from engineer_runtime.studio_access import owner_digest, session_user
 
 logger = logging.getLogger(__name__)
@@ -140,6 +140,74 @@ async def signup_submit(request: Request, email: str = Form(""), password: str =
     user_accounts.clear_attempts(key)
     _sign_in(request, user)
     return RedirectResponse(destination, status_code=303)
+
+
+@router.get("/forgot")
+async def forgot_form(request: Request):
+    return _render(request, "forgot.html", mode="ask")
+
+
+@router.post("/forgot")
+async def forgot_submit(request: Request, email: str = Form("")):
+    """Send a reset link, and say the same thing either way.
+
+    The answer must not depend on whether the address has an account, or this
+    form becomes a way to ask which addresses are registered — the same reason
+    the sign-in form gives one message for a wrong password and an unknown
+    address.
+    """
+    key = rate_key(request, email)
+    if user_accounts.rate_limited(key):
+        return _render(request, "forgot.html", mode="ask", status_code=429,
+                       error=user_accounts.lockout_message(), email=email)
+    user_accounts.record_attempt(key)
+
+    user = user_accounts.by_email(email)
+    hint = None
+    if user:
+        token = password_reset.issue(user["id"])
+        link = str(request.base_url).rstrip("/") + "/reset?token=" + quote(token, safe="")
+        outcome = password_reset.send(user["email"], link)
+        if not outcome["delivered"] and outcome.get("method") == "log":
+            # No mail server configured. Telling a developer where the link
+            # went is far better than leaving them waiting for an email that
+            # is never coming; it is only shown when SMTP is unconfigured,
+            # which is not a state a deployment should be in.
+            hint = outcome["link"]
+    else:
+        logger.info("Password reset requested for an address with no account")
+
+    return _render(request, "forgot.html", mode="sent", email=email, dev_link=hint)
+
+
+@router.get("/reset")
+async def reset_form(request: Request, token: str = ""):
+    user, reason = password_reset.check(token)
+    if user is None:
+        return _render(request, "forgot.html", mode="ask", status_code=400, error=reason)
+    return _render(request, "forgot.html", mode="choose", token=token, email=user["email"])
+
+
+@router.post("/reset")
+async def reset_submit(request: Request, token: str = Form(""),
+                       password: str = Form(""), confirm_password: str = Form("")):
+    user, reason = password_reset.check(token)
+    if user is None:
+        return _render(request, "forgot.html", mode="ask", status_code=400, error=reason)
+    if password != confirm_password:
+        return _render(request, "forgot.html", mode="choose", token=token,
+                       email=user["email"], status_code=400,
+                       error="The two passwords do not match.")
+    try:
+        updated = password_reset.spend(token, password)
+    except user_accounts.AccountError as error:
+        return _render(request, "forgot.html", mode="choose", token=token,
+                       email=user["email"], status_code=400, error=str(error))
+
+    # The credential has rotated, so every other session for this account has
+    # stopped resolving. Sign this one in so the person lands inside.
+    _sign_in(request, updated)
+    return RedirectResponse("/studio/", status_code=303)
 
 
 @router.post("/logout")

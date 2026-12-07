@@ -138,12 +138,14 @@ def authenticate(header, configured):
 
 
 # Reachable without an account: the way in, and the assets the way in needs.
-PUBLIC_PREFIXES = ("/login", "/signup", "/static/", "/studio/assets/",
-                   "/favicon.ico", "/healthz")
+# Reachable without an account: the ways in, and the assets they need.
+# Forgetting a password is, by definition, something you do while signed out.
+PUBLIC_PATHS = ("/login", "/signup", "/forgot", "/reset")
+PUBLIC_PREFIXES = ("/static/", "/studio/assets/", "/favicon.ico", "/healthz")
 
 
 def is_public_path(path):
-    return path == "/login" or path == "/signup" or path.startswith(PUBLIC_PREFIXES)
+    return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 
 
 def wants_json(request):

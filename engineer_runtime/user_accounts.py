@@ -301,6 +301,18 @@ def authenticate(email, password):
     return _public(row)
 
 
+def set_password(user_id, new_password):
+    """Set a password without knowing the old one.
+
+    For the reset flow, which has already proved control of the mailbox. The
+    strength check is the caller's to make; change_password does its own.
+    """
+    with _connect() as connection:
+        connection.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                           (hash_password(new_password), str(user_id)))
+    return by_id(user_id)
+
+
 def change_password(user_id, current_password, new_password):
     with _connect() as connection:
         row = connection.execute("SELECT * FROM users WHERE id = ?", (str(user_id),)).fetchone()

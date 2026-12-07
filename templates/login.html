@@ -179,7 +179,8 @@
   {% if mode == 'signup' %}
     <p class="swap">Already have an account? <a href="/login?next={{ next | urlencode }}">Sign in</a></p>
   {% else %}
-    <p class="swap">No account yet? <a href="/signup?next={{ next | urlencode }}">Create one</a></p>
+    <p class="swap">No account yet? <a href="/signup?next={{ next | urlencode }}">Create one</a>
+       · <a href="/forgot">Forgot your password?</a></p>
   {% endif %}
 </main>
 
