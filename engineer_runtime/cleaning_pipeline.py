@@ -168,11 +168,29 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
     resource_usage = check_frame(raw_df, budget)
     working_df = raw_df  # read-only until the isolated executor creates its copy
     # An explicit source contract reports violations but NEVER mutates data.
-    date_contract = evaluate_date_contract(working_df, date_column, date_format)
+    # One date declaration can be given in date_column/date_format, and any
+    # number more under "date_declarations" — a file often has more than one
+    # date column, and only being able to declare one per run meant the rest
+    # waited for a later run that nobody ran.
+    date_contracts = []
+    for column, fmt in ([(date_column, date_format)] +
+                        [(item.get("column"), item.get("format"))
+                         for item in (business_contracts or {}).get("date_declarations", [])
+                         if isinstance(item, dict)]):
+        if not column:
+            continue
+        if any(existing["column"] == column for existing in date_contracts):
+            continue
+        evaluated = evaluate_date_contract(working_df, column, fmt)
+        if evaluated:
+            date_contracts.append(evaluated)
+    # Kept singular for every caller that reads one; the list carries the rest.
+    date_contract = date_contracts[0] if date_contracts else None
+
     contract_results = evaluate_business_contracts(working_df, business_contracts)
     contract_columns = {column for item in contract_results for column in item.get('columns', [item['column']])}
-    if date_contract:
-        contract_columns.add(date_contract['column'])
+    for evaluated in date_contracts:
+        contract_columns.add(evaluated['column'])
     quality_diagnostics = diagnose_dataframe(working_df)
 
     # ── Profile the working (pre-clean) dataframe ────────────────
@@ -203,7 +221,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         whitespace_suggestions = []
         duplicate_suggestions = []
         declined_corrections = []
-    contract_survey = survey_contract_corrections(working_df, business_contracts, date_contract, contract_results)
+    contract_survey = survey_contract_corrections(working_df, business_contracts, date_contracts, contract_results)
     contract_suggestions = contract_survey["suggestions"]
     # A correction the engine refused to offer is withheld work, not absence of
     # work: report it so "no eligible corrections" never stands in for "blocked".
@@ -310,6 +328,7 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
         "changes_applied": actual_changes,
         "validation_passed": bool(validation["passed"]),
         "date_contract": date_contract,
+        "date_contracts": date_contracts,
         "quality_assessed": False,
         "quality_rating": None,
         "review_executable": False,

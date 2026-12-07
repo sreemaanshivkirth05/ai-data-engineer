@@ -286,11 +286,10 @@ def evaluate_numeric_range(frame, column="", lower="", upper=""):
                    candidate_rows=below + above, example_candidate_rows=candidates)
 
 
-def evaluate_business_contracts(frame, config=None):
-    """Validate optional contracts; configuration is never sent to an AI."""
-    config = config or {}
-    if not isinstance(config, dict):
-        raise ValueError("Business contract configuration must be an object")
+MAX_DECLARATIONS = 40
+
+
+def _evaluate_one(frame, config):
     return [item for item in (
         evaluate_decimal(frame, config.get("decimal_column", ""), config.get("decimal_precision", ""), config.get("decimal_scale", "")),
         evaluate_category(frame, config.get("category_column", ""), config.get("category_allowed", ""), config.get("category_mappings", "")),
@@ -298,3 +297,39 @@ def evaluate_business_contracts(frame, config=None):
         evaluate_business_key(frame, config.get("business_keys", "")),
         evaluate_numeric_range(frame, config.get("range_column", ""), config.get("range_min", ""), config.get("range_max", "")),
     ) if item is not None]
+
+
+def evaluate_business_contracts(frame, config=None):
+    """Validate optional contracts; configuration is never sent to an AI.
+
+    A config may carry one declaration of each kind in its own keys, and any
+    number more under "declarations" — each of those being a config of the
+    same shape. One file usually has more than one column worth declaring
+    something about, and only being able to say it about one of them per run
+    made the feature close to useless on a real file.
+
+    A column is only ever declared once across the whole set: two contracts
+    of different kinds on one column need a joint output policy that does not
+    exist here, so the second is dropped rather than quietly fighting the
+    first.
+    """
+    config = config or {}
+    if not isinstance(config, dict):
+        raise ValueError("Business contract configuration must be an object")
+
+    results = _evaluate_one(frame, config)
+
+    extra = config.get("declarations")
+    if isinstance(extra, list):
+        claimed = {column for item in results
+                   for column in item.get("columns", [item.get("column")])}
+        for declaration in extra[:MAX_DECLARATIONS]:
+            if not isinstance(declaration, dict):
+                continue
+            for item in _evaluate_one(frame, declaration):
+                columns = set(item.get("columns", [item.get("column")]))
+                if columns & claimed:
+                    continue
+                claimed |= columns
+                results.append(item)
+    return results

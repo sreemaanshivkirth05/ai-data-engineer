@@ -320,7 +320,7 @@ export default function Cleaner() {
             )}
 
             {plan.deferred_answers.length > 0 && (
-              <Alert tone="info" title="Some answers are kept for the next run">
+              <Alert tone="warn" title="Some answers could not be used">
                 <ul className="list-disc pl-5">
                   {plan.deferred_answers.map((item) => (
                     <li key={item.id}>

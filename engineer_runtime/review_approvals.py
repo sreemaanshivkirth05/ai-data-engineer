@@ -391,26 +391,57 @@ def _rule_pairs(frame, step):
     return edits
 
 
-def survey_contract_corrections(frame, config, date_contract, results):
-    """Declared corrections that are offered, plus the ones withheld and why."""
+def _declared_corrections(config, date_contracts):
+    """Every (action, column, parameters) the configuration declares.
+
+    Walks the config's own keys and each entry under "declarations", so a run
+    can carry a declaration for every column that needs one rather than for
+    one column per kind.
+    """
+    configs = [config]
+    extra = config.get("declarations")
+    if isinstance(extra, list):
+        configs += [item for item in extra if isinstance(item, dict)]
+
+    for item in configs:
+        if item.get("category_column"):
+            yield ("map_declared_category", item["category_column"],
+                   {"mapping": json.loads(item.get("category_mappings") or "{}")})
+        if item.get("decimal_column"):
+            yield ("cast_fixed_decimal", item["decimal_column"],
+                   {"precision": int(item.get("decimal_precision") or 0),
+                    "scale": int(item.get("decimal_scale") or 0)})
+        if item.get("missing_column"):
+            yield ("replace_declared_placeholder", item["missing_column"],
+                   {"tokens": json.loads(item.get("missing_placeholders") or "[]")})
+
+    for evaluated in date_contracts:
+        yield ("normalize_declared_date", evaluated["column"],
+               {"format": evaluated["format"]})
+
+
+def survey_contract_corrections(frame, config, date_contracts, results):
+    """Declared corrections that are offered, plus the ones withheld and why.
+
+    `date_contracts` may be one evaluated contract or a list of them.
+    """
     if not config or not config.get("enable_reviewed_corrections") or not review_enabled():
         return {"suggestions": [], "declined": []}
+    if isinstance(date_contracts, dict):
+        date_contracts = [date_contracts]
+    date_contracts = [item for item in (date_contracts or []) if item]
+
     counts = {}
     declined = []
-    for result in results + ([date_contract] if date_contract else []):
+    for result in results + date_contracts:
         for column in result.get("columns", [result["column"]]):
             counts[column] = counts.get(column, 0) + 1
     suggestions = []
-    for action, column, params in (
-        ("map_declared_category", config.get("category_column"),
-         {"mapping": json.loads(config.get("category_mappings") or "{}")}),
-        ("normalize_declared_date", date_contract["column"] if date_contract else None,
-         {"format": date_contract["format"] if date_contract else None}),
-        ("cast_fixed_decimal", config.get("decimal_column"),
-         {"precision": int(config.get("decimal_precision") or 0), "scale": int(config.get("decimal_scale") or 0)}),
-        ("replace_declared_placeholder", config.get("missing_column"),
-         {"tokens": json.loads(config.get("missing_placeholders") or "[]")}),
-    ):
+    seen = set()
+    for action, column, params in _declared_corrections(config, date_contracts):
+        if (action, column) in seen:
+            continue
+        seen.add((action, column))
         # Multiple declared contracts on one field need a joint output policy.
         if not column or counts.get(column) != 1:
             continue

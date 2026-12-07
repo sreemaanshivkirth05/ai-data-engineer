@@ -28,12 +28,6 @@ from engineer_runtime.cleaning_intent import (
     BLOCKED, OFFERED, READY, UNSUPPORTED, build_plan, parse_request,
 )
 
-# Only one column per contract kind can be declared per run, because that is
-# what the pipeline accepts. Answering for two date columns is not an error —
-# the second is carried over to the next run and said so, rather than being
-# dropped.
-SINGLE_COLUMN_CONTRACTS = ("date", "decimal", "category", "missing")
-
 # The engine takes a format *label* from a fixed list, not a strftime string,
 # because it refuses to guess day-first versus month-first. These are the
 # labels engineer_runtime.date_contracts.DATE_FORMATS accepts.
@@ -86,13 +80,24 @@ def parse_answers(raw):
 def contract_from_answers(answers):
     """Translate decision answers into the contract the pipeline accepts.
 
-    Returns the contract, the date column and format, and a list of answers
-    that could not be included in this run.
+    Every answered decision becomes a declaration. The first of each kind
+    goes in the config's own keys, and the rest under "declarations", which
+    is the shape the evaluator and the correction survey both walk.
+
+    Previously only one declaration of each kind survived a run and the rest
+    were deferred to a run nobody went back and did, which meant a file with
+    two date columns could never be finished.
+
+    Returns the contract, the first date column and format (kept for callers
+    that take one), and the answers that could not be used at all.
     """
     contract = _blank_contract()
+    declarations = []
+    date_declarations = []
     date_column, date_format = "", ""
-    deferred = []
-    claimed = set()
+    unusable = []
+    claimed_columns = set()
+    claimed_kinds = set()
 
     for decision_id, answer in sorted(answers.items()):
         issue_type, _, column = str(decision_id).partition(":")
@@ -102,54 +107,78 @@ def contract_from_answers(answers):
         kind = _contract_kind(issue_type)
         if kind is None:
             continue
-        if kind in claimed:
-            deferred.append({
+
+        if column in claimed_columns:
+            # Two declarations on one column need a joint output policy that
+            # does not exist, so say so rather than letting them fight.
+            unusable.append({
                 "id": decision_id, "column": column, "kind": kind,
-                "reason": f"Only one {kind} declaration can be applied per run. "
-                          "This one is kept for your next run.",
+                "reason": "Another declaration already applies to this column. "
+                          "Only one kind of correction can be declared per column.",
             })
             continue
 
+        entry = _declaration(kind, column, answer)
+        if entry is None:
+            continue
+
         if kind == "date":
-            order = str(answer.get("date_order", "")).upper()
-            chosen = DATE_ORDER_FORMATS.get(order) or str(answer.get("date_format", ""))[:64]
-            if not chosen:
-                continue
-            date_column, date_format = column, chosen
+            date_declarations.append(entry)
+            if not date_column:
+                date_column, date_format = entry["column"], entry["format"]
+        elif kind in claimed_kinds:
+            declarations.append(entry)
+        else:
+            contract.update(entry)
+            claimed_kinds.add(kind)
+        claimed_columns.add(column)
 
-        elif kind == "decimal":
-            precision = str(answer.get("precision", "")).strip()
-            scale = str(answer.get("scale", "")).strip()
-            if not precision.isdigit() or not scale.isdigit():
-                continue
-            contract.update(decimal_column=column, decimal_precision=precision,
-                            decimal_scale=scale)
+    if declarations:
+        contract["declarations"] = declarations
+    # The first is passed separately for callers that take a single column;
+    # the rest ride along here.
+    if len(date_declarations) > 1:
+        contract["date_declarations"] = date_declarations[1:]
 
-        elif kind == "category":
-            allowed = answer.get("allowed")
-            mappings = answer.get("mappings")
-            if not isinstance(allowed, list) or not allowed:
-                continue
-            contract.update(
-                category_column=column,
-                category_allowed=json.dumps([str(item)[:200] for item in allowed[:200]]),
-                category_mappings=json.dumps(
-                    {str(k)[:200]: str(v)[:200] for k, v in list((mappings or {}).items())[:200]}),
-            )
+    return contract, date_column, date_format, unusable
 
-        elif kind == "missing":
-            placeholders = answer.get("placeholders")
-            if not isinstance(placeholders, list) or not placeholders:
-                continue
-            contract.update(
-                missing_column=column,
-                missing_placeholders=json.dumps([str(item)[:200] for item in placeholders[:50]]),
-                missing_required="true" if answer.get("required") else "",
-            )
 
-        claimed.add(kind)
+def _declaration(kind, column, answer):
+    """One declaration, or None when the answer does not carry enough."""
+    if kind == "date":
+        order = str(answer.get("date_order", "")).upper()
+        chosen = DATE_ORDER_FORMATS.get(order) or str(answer.get("date_format", ""))[:64]
+        return {"column": column, "format": chosen} if chosen else None
 
-    return contract, date_column, date_format, deferred
+    if kind == "decimal":
+        precision = str(answer.get("precision", "")).strip()
+        scale = str(answer.get("scale", "")).strip()
+        if not precision.isdigit() or not scale.isdigit():
+            return None
+        return {"decimal_column": column, "decimal_precision": precision,
+                "decimal_scale": scale}
+
+    if kind == "category":
+        allowed = answer.get("allowed")
+        if not isinstance(allowed, list) or not allowed:
+            return None
+        mappings = answer.get("mappings") or {}
+        return {
+            "category_column": column,
+            "category_allowed": json.dumps([str(item)[:200] for item in allowed[:200]]),
+            "category_mappings": json.dumps(
+                {str(k)[:200]: str(v)[:200] for k, v in list(mappings.items())[:200]}),
+        }
+
+    if kind == "missing":
+        placeholders = answer.get("placeholders")
+        if not isinstance(placeholders, list) or not placeholders:
+            return None
+        return {"missing_column": column,
+                "missing_placeholders": json.dumps(
+                    [str(item)[:200] for item in placeholders[:50]]),
+                "missing_required": "true" if answer.get("required") else ""}
+    return None
 
 
 def _contract_kind(issue_type):
@@ -297,7 +326,7 @@ def plan_payload(result, review, request_text, answers=None, deferred=None):
     plan["counts"] = {state: sum(1 for item in plan["decisions"] if item["state"] == state)
                       for state in set(item["state"] for item in plan["decisions"])}
     plan["approvable"] = matched
-    plan["deferred_answers"] = list(deferred or [])
+    plan["deferred_answers"] = list(deferred or [])  # answers that could not be used at all
     plan["withheld"] = list(result.get("declined_corrections") or [])
     plan["summary"] = _restate(plan)
     return plan
