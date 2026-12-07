@@ -115,6 +115,13 @@ Sign-in is required by default. For a throwaway local copy with no account, set
 `STUDIO_ALLOW_ANONYMOUS=true`. See [SECURITY.md](SECURITY.md) for what the
 security posture covers and — more usefully — what it does not.
 
+### Checking the model works
+
+    python -m llm.check
+
+Sends one short prompt with none of your data in it and says plainly what
+happened. Worth running once after setting a key.
+
 ### Choosing a model
 
 One setting, `MODEL_PROVIDER` in `.env`, decides which model every feature uses

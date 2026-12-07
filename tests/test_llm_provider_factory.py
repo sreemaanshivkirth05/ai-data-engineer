@@ -117,7 +117,7 @@ class GeminiResponseTests(unittest.TestCase):
                          "test-key-not-a-real-one")
 
     def test_rate_limit_and_bad_key_are_told_apart(self):
-        for status, expected in ((429, "rate limit"), (403, "API key"), (401, "API key")):
+        for status, expected in ((429, "rate limit"), (401, "API key"), (403, "403")):
             with self.subTest(status=status):
                 with patch.dict(os.environ, KEY):
                     with patch("requests.post", return_value=_response(status, {})):

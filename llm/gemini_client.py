@@ -46,9 +46,20 @@ class GeminiClient(LLMClient):
                 "Gemini rate limit reached. The free tier allows a limited number of "
                 "requests per minute; wait a moment and try again."
             )
-        if response.status_code in (401, 403):
+        if response.status_code == 401:
             raise RuntimeError(
                 "Gemini rejected the API key. Check GEMINI_API_KEY in your .env file."
+            )
+        if response.status_code == 403:
+            # A 403 here is usually the key, but a corporate proxy or an
+            # egress policy refusing the host looks identical from inside.
+            # Saying only "bad key" sends people to check the one thing that
+            # is already right.
+            raise RuntimeError(
+                "Gemini refused the request (403). That is usually a wrong or "
+                "restricted API key — but a proxy or firewall blocking "
+                "generativelanguage.googleapis.com looks the same from here, "
+                "so check both."
             )
         response.raise_for_status()
         return _extract_text(response.json())
