@@ -11,7 +11,7 @@ from urllib.parse import quote, urlparse
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from engineer_runtime import password_reset, user_accounts
+from engineer_runtime import email_verification, password_reset, user_accounts
 from engineer_runtime.studio_access import owner_digest, session_user
 
 logger = logging.getLogger(__name__)
@@ -139,7 +139,63 @@ async def signup_submit(request: Request, email: str = Form(""), password: str =
                        error=str(error), email=email, status_code=400)
     user_accounts.clear_attempts(key)
     _sign_in(request, user)
+    _send_verification(request, user)
     return RedirectResponse(destination, status_code=303)
+
+
+def _send_verification(request, user):
+    """Issue and deliver a confirmation link. Never blocks signing up.
+
+    A mail server that is down must not stop somebody creating an account;
+    they can ask for the link again from their account page.
+    """
+    try:
+        token = email_verification.issue(user["id"], user["email"])
+        link = (str(request.base_url).rstrip("/") + "/verify?token="
+                + quote(token, safe=""))
+        outcome = email_verification.send(user["email"], link)
+        if not outcome["delivered"] and outcome.get("method") == "log":
+            request.session["verification_hint"] = outcome["link"]
+        return outcome
+    except Exception:
+        logger.warning("Verification email could not be prepared")
+        return {"delivered": False, "method": "error"}
+
+
+@router.get("/verify")
+async def verify_email(request: Request, token: str = ""):
+    try:
+        user = email_verification.spend(token)
+    except user_accounts.AccountError as error:
+        return _render(request, "verified.html", status_code=400, error=str(error))
+    # Opening the link is itself proof of the mailbox, so sign this browser in.
+    if not session_user(request):
+        _sign_in(request, user)
+    return _render(request, "verified.html", account=user)
+
+
+@router.post("/account/resend-verification")
+async def resend_verification(request: Request):
+    user = session_user(request)
+    if not user:
+        return RedirectResponse("/login?next=%2Faccount", status_code=303)
+    record = user_accounts.by_id(user["user_id"])
+    if record.get("email_verified"):
+        return _render(request, "account.html", account=record,
+                       notice="That address is already confirmed.")
+
+    key = rate_key(request, record["email"])
+    if user_accounts.rate_limited(key):
+        return _render(request, "account.html", account=record, status_code=429,
+                       error=user_accounts.lockout_message())
+    user_accounts.record_attempt(key)
+
+    outcome = _send_verification(request, record)
+    notice = "Confirmation link sent. Check your email."
+    if not outcome["delivered"] and outcome.get("method") == "log":
+        notice = "No mail server is configured, so the link was written to the log."
+    return _render(request, "account.html", account=record, notice=notice,
+                   verification_hint=request.session.pop("verification_hint", None))
 
 
 @router.get("/forgot")

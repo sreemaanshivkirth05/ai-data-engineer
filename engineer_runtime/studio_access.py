@@ -140,7 +140,7 @@ def authenticate(header, configured):
 # Reachable without an account: the way in, and the assets the way in needs.
 # Reachable without an account: the ways in, and the assets they need.
 # Forgetting a password is, by definition, something you do while signed out.
-PUBLIC_PATHS = ("/login", "/signup", "/forgot", "/reset")
+PUBLIC_PATHS = ("/login", "/signup", "/forgot", "/reset", "/verify")
 PUBLIC_PREFIXES = ("/static/", "/studio/assets/", "/favicon.ico", "/healthz")
 
 

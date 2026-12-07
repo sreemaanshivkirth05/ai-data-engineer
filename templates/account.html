@@ -42,6 +42,12 @@
   .msg.good{ background:rgba(77,163,255,.1); border:1px solid rgba(77,163,255,.34); color:#CDE6FF; }
   .note{ color:var(--muted); font-size:13.5px; line-height:1.55; margin:14px 0 0; }
   .card.danger{ border-color:rgba(242,113,123,.38); }
+  .unverified{ margin-top:16px; padding:15px 17px; border-radius:8px;
+               background:var(--ink); border:1px solid var(--line);
+               border-left:2px solid #E0A33E; }
+  code.hint{ display:block; font-family:var(--data); font-size:12px;
+             word-break:break-all; background:var(--panel); border:1px solid var(--line);
+             border-radius:5px; padding:9px 11px; margin-top:8px; }
   .destructive{ background:transparent; color:var(--danger);
                 border:1px solid rgba(242,113,123,.5); }
   .destructive:hover{ background:rgba(242,113,123,.12); }
@@ -60,7 +66,27 @@
     <dl>
       <dt>Email</dt><dd>{{ account.email }}</dd>
       <dt>Account id</dt><dd>{{ account.id }}</dd>
+      <dt>Email status</dt>
+      <dd>{% if account.email_verified %}confirmed{% else %}not confirmed yet{% endif %}</dd>
     </dl>
+
+    {% if not account.email_verified %}
+    <div class="unverified">
+      <p class="note" style="margin-top:0">
+        This address has not been confirmed. You can use the Studio as normal;
+        inviting people and joining someone else's workspace need a confirmed
+        address, because those are the places a wrongly-typed address would
+        reach somebody else.
+      </p>
+      {% if verification_hint %}
+        <p class="note">No mail server is configured, so nothing was sent. The link is:</p>
+        <code class="hint">{{ verification_hint }}</code>
+      {% endif %}
+      <form method="post" action="/account/resend-verification" style="margin-top:14px">
+        <button class="quiet" type="submit">Send the confirmation link again</button>
+      </form>
+    </div>
+    {% endif %}
     <p class="note">Your datasets, cleaning runs, approvals and reports belong to
        this account alone. No other account can read or act on them.</p>
   </div>

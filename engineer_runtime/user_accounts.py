@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     created_at REAL NOT NULL,
-    last_login_at REAL
+    last_login_at REAL,
+    email_verified_at REAL
 );
 CREATE TABLE IF NOT EXISTS login_attempts (
     key TEXT NOT NULL,
@@ -78,7 +79,20 @@ def _connect():
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA foreign_keys=ON")
     connection.executescript(_SCHEMA)
+    _add_missing_columns(connection)
     return connection
+
+
+def _add_missing_columns(connection):
+    """Bring an existing database up to the current schema.
+
+    CREATE TABLE IF NOT EXISTS does nothing to a table that already exists,
+    so a column added later never appears on a database created before it.
+    """
+    present = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
+    for name, definition in (("email_verified_at", "REAL"),):
+        if name not in present:
+            connection.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
 
 
 # ----------------------------------------------------------------------
@@ -232,8 +246,12 @@ def lockout_message():
 # ----------------------------------------------------------------------
 
 def _public(row):
+    keys = row.keys()
+    verified = row["email_verified_at"] if "email_verified_at" in keys else None
     return {"id": row["id"], "email": row["email"],
             "created_at": row["created_at"], "last_login_at": row["last_login_at"],
+            "email_verified_at": verified,
+            "email_verified": verified is not None,
             "credential_id": credential_id(row["password_hash"])}
 
 
@@ -346,6 +364,13 @@ def delete_user(user_id):
         connection.execute("DELETE FROM login_attempts WHERE key LIKE ?",
                            ("%|" + row["email"],))
     return True
+
+
+def mark_email_verified(user_id):
+    with _connect() as connection:
+        connection.execute("UPDATE users SET email_verified_at = ? WHERE id = ?",
+                           (time.time(), str(user_id)))
+    return by_id(user_id)
 
 
 def count():

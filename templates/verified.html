@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{% if error %}Link not valid{% else %}Email confirmed{% endif %} · Data Quality Studio</title>
+<style>
+  :root{
+    --ink:#0E131A; --panel:#161D26; --line:#2A3441;
+    --text:#E8EDF3; --muted:#8E9CAD; --verified:#4DA3FF; --ok:#5BD1A0; --danger:#F2717B;
+    --ui: ui-sans-serif, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; min-height:100vh; background:var(--ink); color:var(--text);
+        font-family:var(--ui); -webkit-font-smoothing:antialiased; line-height:1.55;
+        display:flex; align-items:center; justify-content:center; padding:40px 24px; }
+  .card{ width:100%; max-width:460px; }
+  .mark{ display:flex; align-items:baseline; gap:10px; margin-bottom:38px; }
+  .mark svg{ width:24px; height:24px; flex:none; }
+  .mark b{ font-size:16px; font-weight:650; letter-spacing:-0.01em; }
+  h1{ font-size:27px; font-weight:620; letter-spacing:-0.025em; margin:0 0 12px; }
+  p{ font-size:15px; color:var(--muted); margin:0 0 24px; max-width:48ch; }
+  .msg{ padding:13px 15px; border-radius:7px; font-size:14.5px; margin-bottom:22px; }
+  .msg.bad{ background:rgba(242,113,123,.1); border:1px solid rgba(242,113,123,.34); color:#FFD2D6; }
+  a.cta{ display:inline-block; padding:12.5px 20px; background:var(--verified);
+         color:#06101C; border-radius:7px; font-size:15px; font-weight:620;
+         text-decoration:none; }
+  a.cta:hover{ background:#67B2FF; }
+  .tick{ width:40px; height:40px; margin-bottom:18px; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="var(--verified)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/>
+    </svg>
+    <b>Data Quality Studio</b>
+  </div>
+
+  {% if error %}
+    <div class="msg bad" role="alert">{{ error }}</div>
+    <h1>That link did not work</h1>
+    <p>Sign in and ask for a new confirmation link from your account page.</p>
+    <a class="cta" href="/login">Sign in</a>
+  {% else %}
+    <svg class="tick" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>
+    </svg>
+    <h1>Email confirmed</h1>
+    <p><strong>{{ account.email }}</strong> is confirmed. You can now invite
+       people to a workspace and accept invitations to someone else's.</p>
+    <a class="cta" href="/studio/">Go to the Studio</a>
+  {% endif %}
+</main>
+</body>
+</html>

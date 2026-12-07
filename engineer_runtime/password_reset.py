@@ -211,7 +211,15 @@ def send(email, link):
             "for this request is: %s", link)
         return {"delivered": False, "method": "log", "link": link}
 
-    message = compose(email, link)
+    return send_message(compose(email, link))
+
+
+def send_message(message):
+    """Post one already-composed message over SMTP.
+
+    Shared with email verification, so both kinds of mail go out the same way
+    and both fail the same way.
+    """
     host = os.getenv("SMTP_HOST")
     port = int(os.getenv("SMTP_PORT", "587"))
     try:
@@ -224,7 +232,7 @@ def send(email, link):
             server.send_message(message)
     except Exception as error:
         # Never report a message as sent when it was not, and never put the
-        # provider's error in front of the person asking for the reset.
-        logger.error("Reset email could not be sent: %s", type(error).__name__)
+        # provider's error in front of the person who asked for it.
+        logger.error("Mail could not be sent: %s", type(error).__name__)
         return {"delivered": False, "method": "smtp", "error": type(error).__name__}
     return {"delivered": True, "method": "smtp"}
