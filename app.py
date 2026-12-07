@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from analyst_runtime import question_engine
 from architect_runtime import design_dialogue
 from engineer_runtime import account_deletion, auth_routes
+from engineer_runtime import throttle
 from engineer_runtime.security_headers import SecurityHeadersMiddleware
 from engineer_runtime.cleaning_requests import (
     contract_from_answers, parse_answers, plan_payload, resolve_from_review,
@@ -1606,13 +1607,19 @@ def json_safe(value: Any) -> Any:
     return str(value)
 
 
-def studio_json(payload: Any, status_code: int = 200) -> JSONResponse:
+def studio_json(payload: Any, status_code: int = 200,
+                headers: Optional[Dict[str, str]] = None) -> JSONResponse:
     return JSONResponse(json_safe(payload), status_code=status_code,
-                        headers={"Cache-Control": "no-store"})
+                        headers={"Cache-Control": "no-store", **(headers or {})})
 
 
-def api_error(message: str, status_code: int = 400, **extra: Any) -> JSONResponse:
-    return studio_json({"error": message, **extra}, status_code)
+def api_error(message: str, status_code: int = 400,
+              headers: Optional[Dict[str, str]] = None, **extra: Any) -> JSONResponse:
+    """`extra` goes in the body; `headers` goes in the headers.
+
+    A 429 has to carry Retry-After as a header, not as a field nobody reads.
+    """
+    return studio_json({"error": message, **extra}, status_code, headers)
 
 
 def public_dataset(meta: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -1670,6 +1677,10 @@ async def studio_clean(
     ensure_session_id(request)
     local = locals()
     contract_config = {field: local[field] for field in CONTRACT_FIELDS}
+    refused = throttled(request, "upload")
+    if refused:
+        return refused
+
     try:
         result = perform_clean(request, dataset, business_requirements, text_encoding,
                                date_column, date_format, contract_config)
@@ -1735,6 +1746,21 @@ async def studio_review_rollback(
     return studio_json({"run": load_session_state(request).get("latest_cleaning_run")})
 
 
+
+def throttled(request: Request, group: str):
+    """Refuse a request from an account that is going too fast.
+
+    Returns an error response to return, or None to carry on. Identity is the
+    saved-state key, which is the account for a signed-in person and the
+    browser session for anonymous local use — so one account cannot spend
+    another's allowance.
+    """
+    wait = throttle.check(group, ensure_session_id(request))
+    if not wait:
+        return None
+    return api_error(throttle.message(group, wait), 429,
+                     headers={"Retry-After": str(wait)})
+
 # ======================================================
 # PLAIN-ENGLISH CLEANING FLOW
 # ======================================================
@@ -1771,6 +1797,10 @@ async def studio_plan(
     the plan with those declarations in place, which is how a question asked
     on a decision turns into a rule that can be approved.
     """
+    refused = throttled(request, "upload")
+    if refused:
+        return refused
+
     answered = parse_answers(answers)
     contract, date_column, date_format, deferred = contract_from_answers(answered)
     try:
@@ -1824,6 +1854,9 @@ async def studio_plan_approve(
     earlier rules applied and says exactly where it stopped. Nothing is
     silently skipped.
     """
+    refused = throttled(request, "approve")
+    if refused:
+        return refused
     if not approval_permitted():
         return api_error("This account may validate but not approve changes.", 403)
     if confirm != "yes":
@@ -1960,6 +1993,10 @@ async def studio_analysis_thread(request: Request):
 @app.post("/api/studio/analysis")
 async def studio_analysis_ask(request: Request, question: str = Form(...)):
     """Answer one question against the active dataset."""
+    refused = throttled(request, "analysis")
+    if refused:
+        return refused
+
     try:
         frame, current, converted = _load_active_frame(request)
     except (FileNotFoundError, ValueError) as error:
@@ -2039,6 +2076,10 @@ async def studio_design_state(request: Request):
 @app.post("/api/studio/design/describe")
 async def studio_design_describe(request: Request, text: str = Form("")):
     """Add what the person just said, and answer with the design so far."""
+    refused = throttled(request, "design")
+    if refused:
+        return refused
+
     said = str(text or "").strip()
     if not said:
         return api_error("Say something about what you are trying to build.", 400)
@@ -2127,6 +2168,10 @@ async def studio_enqueue_job(
     range_min: str = Form(""), range_max: str = Form(""),
 ):
     """Queue a read-only streaming scan. Never replaces the active dataset."""
+    refused = throttled(request, "upload")
+    if refused:
+        return refused
+
     from engineer_runtime.cleaner_jobs import enqueue, root
     from engineer_runtime.streaming_validation import streaming_limits
     path = None

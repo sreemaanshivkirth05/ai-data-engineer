@@ -25,6 +25,13 @@ os.environ.setdefault("STUDIO_ALLOW_ANONYMOUS", "true")
 # directory. A test that enqueued a job there filled a real queue whose
 # capacity is shared, so later runs failed for reasons that had nothing to do
 # with the code under test — and the leftovers survived between runs.
+# Per-account rate limits are off for the suite. The feature tests upload and
+# ask repeatedly on purpose, and a limit meant for a person in a browser would
+# make them fail for a reason that has nothing to do with what they test — and
+# intermittently, which is worse. The throttle has its own tests, which turn it
+# back on: see test_throttle.py.
+os.environ.setdefault("THROTTLE_DISABLED", "true")
+
 os.environ.setdefault("PRIVATE_CLEANER_JOB_DIR", os.path.join(_STORE, "cleaner_jobs"))
 os.environ.setdefault("PRIVATE_CLEANING_REVIEW_DIR", os.path.join(_STORE, "cleaning_reviews"))
 os.environ.setdefault("PRIVATE_SESSION_DIR", os.path.join(_STORE, "session_state"))

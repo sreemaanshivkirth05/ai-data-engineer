@@ -78,9 +78,11 @@ Read this part twice.
   changes to that account's data. There is no viewer-only user, no audit of who
   invited whom, and no organisation or team concept.
 - **No multi-factor authentication.**
-- **Rate limiting covers sign-in and sign-up only.** The cleaning and analysis
-  endpoints do real work and are not throttled per account. Put a limit in front
-  of them before exposing this to the internet.
+- **Rate limiting is per process, in memory.** Sign-in, uploads, cleaning,
+  analysis and design are each limited per account, but the counts live in the
+  process: two workers allow twice the traffic and a restart forgets
+  everything. It guards against one account running away with the machine, not
+  against a distributed flood — that belongs in front of the application.
 - **Uploaded files are stored unencrypted** on the server's disk, under
   `datasets/` and `outputs/`, and nothing deletes them on a schedule. A person
   can now delete their account and its data themselves (see below), and the
