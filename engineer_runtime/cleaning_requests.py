@@ -172,8 +172,12 @@ def _contract_kind(issue_type):
 # than as an offer, because an offer that cannot be honoured is worse than
 # no offer.
 
+# Rules that act on whole rows rather than on a named column.
+ROW_RULE_ACTIONS = {"drop_duplicate_rows"}
+
 ACTION_FOR_ISSUE = {
     "whitespace": "trim_whitespace",
+    "duplicates": "drop_duplicate_rows",
     "type_mismatch": "cast_fixed_decimal",
     "invalid_category": "map_declared_category",
     "ambiguous_date": "normalize_declared_date",
@@ -349,7 +353,12 @@ def resolve_from_review(review, approved_ids):
     for decision_id in sorted(wanted):
         issue_type, _, column = str(decision_id).partition(":")
         action = ACTION_FOR_ISSUE.get(issue_type)
-        if not action or not column:
+        # A whole-row rule has no column; the id spells that "@rows" so it
+        # still reads as an identifier, and it resolves back to None here.
+        if column == "@rows":
+            column = None
+        if not action or (column is None and action not in ROW_RULE_ACTIONS) or (
+                column is not None and not column):
             refused.append({"id": decision_id,
                             "reason": "That is not something this run can approve."})
             continue

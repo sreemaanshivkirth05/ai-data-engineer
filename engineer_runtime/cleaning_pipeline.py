@@ -187,21 +187,28 @@ def run_cleaning_pipeline(dataset_path: str, business_requirements: str = "", te
 
     # Deterministically identify review-only text whitespace issues even when
     # the LLM planner overlooks them. No automatic execution is granted.
-    from engineer_runtime.review_approvals import survey_whitespace_rules, survey_contract_corrections, review_enabled
+    from engineer_runtime.review_approvals import (
+        survey_whitespace_rules, survey_contract_corrections, survey_duplicate_rows,
+        review_enabled,
+    )
     whitespace_survey = survey_whitespace_rules(working_df)
+    duplicate_survey = survey_duplicate_rows(working_df)
     whitespace_suggestions = [step for step in whitespace_survey["rules"]
                               if step['column'] not in contract_columns]
     declined_corrections = [item for item in whitespace_survey["declined"]
                             if item['column'] not in contract_columns]
+    duplicate_suggestions = duplicate_survey["rules"]
+    declined_corrections = declined_corrections + duplicate_survey["declined"]
     if not review_enabled():
         whitespace_suggestions = []
+        duplicate_suggestions = []
         declined_corrections = []
     contract_survey = survey_contract_corrections(working_df, business_contracts, date_contract, contract_results)
     contract_suggestions = contract_survey["suggestions"]
     # A correction the engine refused to offer is withheld work, not absence of
     # work: report it so "no eligible corrections" never stands in for "blocked".
     declined_corrections = (declined_corrections + contract_survey["declined"])[:20]
-    reviewable_suggestions = whitespace_suggestions + contract_suggestions
+    reviewable_suggestions = whitespace_suggestions + duplicate_suggestions + contract_suggestions
     plan.setdefault("cleaning_steps", []).extend(reviewable_suggestions)
     # Declared source checks are read-only: even policy-safe casts must not
     # change their columns or invalidate the findings later through review.

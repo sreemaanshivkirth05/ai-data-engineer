@@ -1911,14 +1911,34 @@ async def studio_plan_approve(
     })
 
 
+def _describe_applied(applied):
+    """Say what actually happened, in the units it happened in.
+
+    Rows removed and values rewritten are different quantities. Adding them
+    together, or calling a removed row an updated value, produces a sentence
+    that is wrong about the thing the person most wants to know.
+    """
+    columns = sorted({str(item["column"]) for item in applied if item.get("column")})
+    row_rules = [item for item in applied if not item.get("column")]
+
+    parts = []
+    cells = sum(int(item.get("cells") or 0) for item in applied if item.get("column"))
+    if columns:
+        parts.append(f"{cells:,} value{'' if cells == 1 else 's'} updated "
+                     f"across {', '.join(columns)}")
+    rows = sum(int(item.get("cells") or 0) for item in row_rules)
+    if row_rules:
+        parts.append(f"{rows:,} duplicate row{'' if rows == 1 else 's'} removed")
+    return " and ".join(parts) if parts else "nothing changed"
+
+
 def _approval_message(applied, failed, refused):
-    cells = sum(int(item.get("cells") or 0) for item in applied)
     if applied and not failed:
-        columns = ", ".join(sorted({str(item["column"]) for item in applied}))
-        return (f"Applied {len(applied)} change{'' if len(applied) == 1 else 's'} "
-                f"across {columns} — {cells:,} values updated. You can undo this.")
+        return (f"Applied {len(applied)} change{'' if len(applied) == 1 else 's'}: "
+                f"{_describe_applied(applied)}. You can undo this.")
     if applied and failed:
-        return (f"Applied {len(applied)}, then stopped at {failed[0]['column']}: "
+        where = failed[0].get("column") or "the duplicate-row rule"
+        return (f"Applied {len(applied)}, then stopped at {where}: "
                 f"{failed[0]['reason']} Nothing after that was attempted.")
     if failed:
         return f"Nothing was applied. {failed[0]['reason']}"

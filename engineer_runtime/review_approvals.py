@@ -40,7 +40,15 @@ SSN_PATTERN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 CARD_PATTERN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
 FORMULA_PREFIXES = ("=", "+", "-", "@")
 ALLOWED_STEP = "trim_whitespace"
-REVIEW_ACTIONS = {ALLOWED_STEP, "map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder"}
+# Removing duplicate rows is the one reviewable action that deletes rows
+# rather than editing cells, so it takes a separate path through approval.
+DEDUPE_STEP = "drop_duplicate_rows"
+ROW_ACTIONS = {DEDUPE_STEP}
+REVIEW_ACTIONS = {ALLOWED_STEP, DEDUPE_STEP, "map_declared_category", "normalize_declared_date", "cast_fixed_decimal", "replace_declared_placeholder"}
+
+# A run that would delete more rows than this is not a cleaning run; it is a
+# different dataset, and it should be looked at rather than approved.
+MAX_REMOVED_ROWS = 100000
 
 
 class RuleDeclined(ValueError):
@@ -213,6 +221,94 @@ def survey_whitespace_rules(frame, max_columns=8):
     return {"rules": rules, "declined": declined}
 
 
+def duplicate_positions(frame):
+    """Positions of rows that exactly repeat an earlier row.
+
+    First occurrence is kept, later copies are the candidates. That choice is
+    stable and predictable, and it is the one people mean by "remove the
+    duplicates" — the row stays where it first appeared.
+
+    Comparison is on the rendered value of every column, so two rows that
+    differ only by how a number happens to be stored are still duplicates,
+    and two that differ in any visible way are not.
+    """
+    if frame is None or frame.empty or not len(frame.columns):
+        return []
+    rendered = frame.astype(object).map(_display_value)
+    marked = rendered.duplicated(keep="first")
+    return [position for position, flag in enumerate(marked.tolist()) if flag]
+
+
+def survey_duplicate_rows(frame):
+    """Offer a duplicate-removal rule, or say why there is none.
+
+    Like the whitespace survey: a refusal the interface cannot show reads as
+    "this data is clean", so a withheld rule is reported with its count.
+    """
+    rules, declined = [], []
+    try:
+        positions = duplicate_positions(frame)
+    except (ValueError, TypeError, MemoryError):
+        return {"rules": [], "declined": []}
+
+    if not positions:
+        return {"rules": [], "declined": []}
+
+    if len(positions) > MAX_REMOVED_ROWS:
+        declined.append(_decline(
+            DEDUPE_STEP, None,
+            f"{len(positions):,} rows repeat earlier rows, which is more than this "
+            "will remove in one run. A file that is mostly duplicates is worth "
+            "looking at rather than approving.",
+            len(positions)))
+        return {"rules": [], "declined": declined}
+
+    rules.append({
+        "action": DEDUPE_STEP,
+        "column": None,
+        "parameters": {"keep": "first", "policy_version": POLICY_VERSION},
+        "reason": f"{len(positions)} rows exactly repeat an earlier row; explicit review required",
+    })
+    return {"rules": rules, "declined": declined}
+
+
+def _validate_row_drop(original, modified, positions):
+    """Check that exactly the intended rows went, and nothing else moved.
+
+    Three things have to hold, and all three are checked against the frames
+    themselves rather than trusted from the plan: the schema is unchanged,
+    every surviving row is identical to the row it came from, and every row
+    removed was genuinely an exact copy of a row that survived. The last one
+    is what stops a bug here deleting the only copy of something.
+    """
+    if list(original.columns) != list(modified.columns):
+        raise ValueError("Reviewed operation changed the schema")
+    if len(modified) != len(original) - len(positions):
+        raise ValueError("Reviewed operation removed a different number of rows")
+
+    dropped = set(positions)
+    kept = [position for position in range(len(original)) if position not in dropped]
+    if len(kept) != len(modified):
+        raise ValueError("Reviewed operation kept a different set of rows")
+
+    rendered = original.astype(object).map(_display_value)
+    survivors = set()
+    for position in kept:
+        survivors.add(tuple(rendered.iloc[position]))
+
+    # Every surviving row must be exactly the row it was, in order.
+    original_rows = rendered.iloc
+    modified_rendered = modified.astype(object).map(_display_value)
+    for offset, position in enumerate(kept):
+        if tuple(original_rows[position]) != tuple(modified_rendered.iloc[offset]):
+            raise ValueError("Reviewed operation altered a row it kept")
+
+    # And nothing was removed that did not still exist.
+    for position in positions:
+        if tuple(original_rows[position]) not in survivors:
+            raise ValueError("Reviewed operation would remove the only copy of a row")
+
+
 def propose_whitespace_rules(frame, max_columns=8):
     """Generate review-only deterministic suggestions; never execute them."""
     return survey_whitespace_rules(frame, max_columns)["rules"]
@@ -351,6 +447,21 @@ def _display_value(value):
 
 
 def _preview(frame, step, limit=5):
+    if step["action"] in ROW_ACTIONS:
+        positions = duplicate_positions(frame)
+        rendered = frame.astype(object).map(_display_value)
+        examples = []
+        for position in positions[:limit]:
+            row = rendered.iloc[position]
+            # Enough of the row to recognise it, and the row it repeats, so a
+            # removal can be judged rather than taken on trust.
+            summary = ", ".join(f"{name}={value}" for name, value in
+                                list(row.items())[:4])
+            examples.append({"row": position + 1, "before": summary,
+                             "after": "removed as a repeat of an earlier row"})
+        return {"candidate_cells": len(positions), "examples": examples,
+                "candidate_rows": len(positions)}
+
     edits = _rule_pairs(frame, step)
     return {
         "candidate_cells": len(edits),
@@ -421,7 +532,13 @@ def register_review(run_id, session_id, source_path, output_path, steps, source_
             continue
         step = _canonical_step(item)
         try:
-            if not _rule_pairs(frame, step):
+            # A whole-row rule has no column, so it cannot be checked by
+            # _rule_pairs — which was silently dropping it here, leaving the
+            # rule offered by the planner and absent from the manifest.
+            if step["action"] in ROW_ACTIONS:
+                if not duplicate_positions(frame):
+                    continue
+            elif not _rule_pairs(frame, step):
                 continue
         except (ValueError, TypeError):
             continue
@@ -632,15 +749,33 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
 
         before = load_dataset(record["output_path"]).dataframe
         column = step["column"]
-        edits = _rule_pairs(before, step)
-        if not edits:
-            raise ValueError("No eligible changes remain for this rule")
-        after = before.copy()
-        if step["action"] == "cast_fixed_decimal":
-            after[column] = after[column].astype(object)
-        idx = [before.index[pos] for pos, _, _ in edits]
-        after.loc[idx, column] = [new for _, _, new in edits]
-        _validate_trim(before, after, column, edits)
+        removed_rows = []
+
+        if step["action"] in ROW_ACTIONS:
+            # Row removal, not a cell edit. The positions are recomputed from
+            # the file as it stands now, never taken from the plan, so a rule
+            # approved after something else changed cannot delete the wrong
+            # rows.
+            if step["parameters"] != {"keep": "first", "policy_version": POLICY_VERSION}:
+                raise ValueError("Invalid duplicate-row rule")
+            removed_rows = duplicate_positions(before)
+            if not removed_rows:
+                raise ValueError("No eligible changes remain for this rule")
+            if len(removed_rows) > MAX_REMOVED_ROWS:
+                raise ValueError("Too many rows would be removed for one approval")
+            edits = []
+            after = before.drop(index=[before.index[pos] for pos in removed_rows])
+            _validate_row_drop(before, after, removed_rows)
+        else:
+            edits = _rule_pairs(before, step)
+            if not edits:
+                raise ValueError("No eligible changes remain for this rule")
+            after = before.copy()
+            if step["action"] == "cast_fixed_decimal":
+                after[column] = after[column].astype(object)
+            idx = [before.index[pos] for pos, _, _ in edits]
+            after.loc[idx, column] = [new for _, _, new in edits]
+            _validate_trim(before, after, column, edits)
 
         stem, extension = os.path.splitext(record["output_path"])
         decimal_types = dict(record.get("decimal_types") or {})
@@ -672,13 +807,27 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, run_id + "_" + uuid.uuid4().hex + ".jsonl")
         salt = record["audit_salt"]  # Private per-run salt enables authorized later verification.
+        def value_digest(v):
+            return hashlib.sha256((salt + "\x00" + type(v).__name__ + ":" + _display_value(v)).encode("utf-8")).hexdigest()
+
         with open(log_path, "x", encoding="utf-8") as handle:
             for pos, old, new in edits:
-                def value_digest(v):
-                    return hashlib.sha256((salt + "\x00" + type(v).__name__ + ":" + _display_value(v)).encode("utf-8")).hexdigest()
                 handle.write(json.dumps({
                     "row": pos + 1, "column": column,
                     "before_digest": value_digest(old), "after_digest": value_digest(new),
+                    "rule_fingerprint": fingerprint, "policy_version": POLICY_VERSION,
+                }, ensure_ascii=True) + "\n")
+            # A removed row is recorded by a digest of the whole row, so a
+            # deletion can be verified later without the audit ever holding
+            # the values that were deleted.
+            for pos in removed_rows:
+                row = before.iloc[pos]
+                digest = hashlib.sha256(
+                    (salt + "\x00" + "\x1f".join(_display_value(v) for v in row))
+                    .encode("utf-8")).hexdigest()
+                handle.write(json.dumps({
+                    "row": pos + 1, "column": None, "operation": "row_removed",
+                    "before_digest": digest, "after_digest": None,
                     "rule_fingerprint": fingerprint, "policy_version": POLICY_VERSION,
                 }, ensure_ascii=True) + "\n")
 
@@ -691,11 +840,15 @@ def approve_trim(run_id, session_id, token, fingerprint, current_dataset_path):
         """, (
             run_id, utcnow(), actor_label(), record["session_digest"],
             fingerprint, record["source_hash"], record["output_hash"], new_hash,
-            len(edits), log_path, POLICY_VERSION,
+            len(edits) + len(removed_rows), log_path, POLICY_VERSION,
         ))
         item["status"] = "applied"
         record["approved_steps"] += 1
         record["approved_cells"] += len(edits)
+        # Counted apart from cells: rows removed and values rewritten are
+        # different quantities, and adding them together would report a
+        # number that means nothing.
+        record["approved_rows_removed"] = record.get("approved_rows_removed", 0) + len(removed_rows)
         record["output_path"] = new_path
         record["output_hash"] = new_hash
         record["decimal_types"] = decimal_types
