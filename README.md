@@ -1,17 +1,32 @@
+<div align="center">
+
 # Data Quality Studio
 
-Clean a dataset by saying what you want. Ask questions about it in plain
-English. Work out what a data pipeline should look like, and what it would
-cost.
+**AI Data Engineer · Data quality · Analytics · Architecture**
 
-Three things a small or mid-sized company actually needs, built so that
-**nothing changes your data without your approval**, every number in an
-answer was computed rather than written, and anything the tool cannot do it
-says so instead of pretending.
+Clean data with approval. Ask questions with computed answers. Design pipelines with explicit assumptions.
 
-![The review screen: what was found, what would be done, and why](docs/images/cleaner-plan.png)
+`Python` · `Pandas` · `FastAPI` · `LLMs`
 
----
+[Modules](#what-it-does) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
+
+</div>
+
+![Data Quality Studio review screen](docs/images/cleaner-plan.png)
+
+## Platform at a glance
+
+| Module | Capability |
+| --- | --- |
+| Data Cleaner | Inspect quality issues, preview changes, approve corrections and undo applied operations |
+| Data Analyst | Natural-language questions translated into validated queries and computed results |
+| Data Architect | Pipeline and technology recommendations based on explicit requirements |
+
+**Design principle:** the model proposes; validated code executes. The original dataset is preserved, and unsupported operations are reported rather than silently guessed.
+
+<table>
+<tr><td width="50%"><b>Cleaning and rollback</b><br><img src="docs/images/cleaner-applied.png" alt="Applied cleaning and undo"></td><td width="50%"><b>Data analysis</b><br><img src="docs/images/analysis-thread.png" alt="Analysis thread"></td></tr>
+</table>
 
 ## Contents
 
